@@ -1,0 +1,232 @@
+import { beforeEach, describe, expect, it } from 'bun:test';
+import { authedApi, type Api, createProject } from '#tests/helpers/app';
+import { signUpTestUser } from '#tests/helpers/auth';
+import { addProjectMember, joinProject } from '#tests/helpers/members';
+import { resetDb } from '#tests/helpers/db';
+
+const date = (offset: number) => {
+  const value = new Date();
+  value.setUTCDate(value.getUTCDate() + offset);
+  return value.toISOString().slice(0, 10);
+};
+async function setup() {
+  const owner = await signUpTestUser({ name: 'Owner' });
+  const api = authedApi(owner.cookie);
+  await createProject(api, { key: 'MKT', name: 'Marketing' });
+  const project = api.projects({ projectKey: 'MKT' });
+  const view = (await project.get()).data!;
+  const columnId = view.columns[0]!.id;
+  return { owner, api, project, columnId, workspaceId: owner.workspaceId! };
+}
+
+async function log(api: Api, issueId: number, minutes: number, spentOn: string) {
+  return api.issues({ issueId }).worklogs.post({ minutes, spentOn });
+}
+
+const timesheet = (
+  api: Api,
+  workspaceId: number,
+  query: { from: string; to: string; [key: string]: unknown },
+) => api.workspaces({ workspaceId }).reports.timesheet.get({ query });
+const authors = (api: Api, workspaceId: number, from: string, to: string) =>
+  api.workspaces({ workspaceId }).reports.timesheet.authors.get({ query: { from, to } });
+
+describe('workspace timesheet', () => {
+  beforeEach(resetDb);
+
+  it('groups worklogs by issue and day and calculates author and workspace totals', async () => {
+    const { owner, api, project, columnId, workspaceId } = await setup();
+    const { userId: assigneeId } = await joinProject(api, 'MKT');
+    const issue = (
+      await project.issues.post({ title: 'First', columnId, assigneeUserId: assigneeId })
+    ).data!;
+    const other = (await project.issues.post({ title: 'Second', columnId })).data!;
+    await log(api, issue.id, 60, date(-1));
+    await log(api, issue.id, 45, date(-1));
+    await log(api, issue.id, 30, date(0));
+    await log(api, other.id, 15, date(0));
+
+    const from = date(-1),
+      to = date(0);
+    const res = await timesheet(api, workspaceId, { from, to });
+    expect(res.status).toBe(200);
+    expect(res.data).toMatchObject({
+      total: 2,
+      page: 1,
+      pageSize: 25,
+      from: new Date(`${from}T00:00:00.000Z`),
+      to: new Date(`${to}T00:00:00.000Z`),
+      projectIds: [expect.any(Number)],
+      totalMinutes: 150,
+      items: [
+        {
+          userId: owner.userId,
+          issueId: issue.id,
+          projectRef: expect.stringMatching(/\.MKT$/),
+          sequenceNumber: issue.sequenceNumber,
+          title: 'First',
+          days: { [from]: 105, [to]: 30 },
+          totalMinutes: 135,
+        },
+        { userId: owner.userId, issueId: other.id, totalMinutes: 15, days: { [to]: 15 } },
+      ],
+      authors: [{ userId: owner.userId, days: { [from]: 105, [to]: 45 }, totalMinutes: 150 }],
+      days: { [from]: 105, [to]: 45 },
+    });
+  });
+
+  it('filters by author and paginates issue rows without changing report totals', async () => {
+    const { owner, api, project, columnId, workspaceId } = await setup();
+    const issue1 = (await project.issues.post({ title: 'One', columnId })).data!;
+    const issue2 = (await project.issues.post({ title: 'Two', columnId })).data!;
+    await log(api, issue1.id, 10, date(0));
+    await log(api, issue2.id, 20, date(0));
+    const from = date(0),
+      to = date(0);
+
+    const page = await timesheet(api, workspaceId, { from, to, page: 2, pageSize: 1 });
+    expect(page.status).toBe(200);
+    expect(page.data).toMatchObject({
+      total: 2,
+      page: 2,
+      pageSize: 1,
+      totalMinutes: 30,
+      items: [{ issueId: issue2.id }],
+    });
+    const beyondLast = await timesheet(api, workspaceId, { from, to, page: 3, pageSize: 1 });
+    expect(beyondLast.data).toMatchObject({ total: 2, page: 3, totalMinutes: 30, items: [] });
+    const filtered = await timesheet(api, workspaceId, { from, to, userId: owner.userId });
+    expect(filtered.data!.totalMinutes).toBe(30);
+    expect(filtered.data!.items).toHaveLength(2);
+  });
+
+  it('lists distinct authors with worklogs in range and returns empty reports when none match', async () => {
+    const { owner, api, project, columnId, workspaceId } = await setup();
+    const issue = (await project.issues.post({ title: 'Task', columnId })).data!;
+    await log(api, issue.id, 20, date(0));
+    expect((await authors(api, workspaceId, date(0), date(0))).data).toEqual([
+      { userId: owner.userId, userName: 'Owner' },
+    ]);
+    expect((await authors(api, workspaceId, date(-3), date(-2))).data).toEqual([]);
+    expect(
+      (await timesheet(api, workspaceId, { from: date(-3), to: date(-2) })).data,
+    ).toMatchObject({
+      items: [],
+      total: 0,
+      authors: [],
+      days: {},
+      totalMinutes: 0,
+    });
+  });
+
+  it('accepts long ranges and rejects invalid and reversed dates', async () => {
+    const { api, workspaceId } = await setup();
+    for (const [from, to] of [
+      ['2025-01-01', '2025-02-01'],
+      ['2025-01-01', '2025-12-31'],
+    ]) {
+      expect((await timesheet(api, workspaceId, { from, to })).status).toBe(200);
+      expect((await authors(api, workspaceId, from, to)).status).toBe(200);
+    }
+    for (const [from, to] of [
+      ['2025-02-30', '2025-03-01'],
+      ['2025-01-02', '2025-01-01'],
+    ]) {
+      expect((await timesheet(api, workspaceId, { from, to })).status).toBe(400);
+      expect((await authors(api, workspaceId, from, to)).status).toBe(400);
+    }
+  });
+
+  it('groups worklogs by author when users log time on the same issue', async () => {
+    const { owner, api, project, columnId, workspaceId } = await setup();
+    const issue = (await project.issues.post({ title: 'Shared task', columnId })).data!;
+    const { api: member, userId: memberId } = await joinProject(api, 'MKT');
+    await log(api, issue.id, 10, date(0));
+    await log(member, issue.id, 20, date(0));
+
+    const report = await timesheet(api, workspaceId, { from: date(0), to: date(0) });
+    expect(report.data).toMatchObject({
+      total: 2,
+      totalMinutes: 30,
+    });
+    expect(report.data!.items.map(({ userId, totalMinutes }) => [userId, totalMinutes])).toEqual(
+      expect.arrayContaining([
+        [owner.userId, 10],
+        [memberId, 20],
+      ]),
+    );
+    expect(report.data!.authors.map(({ userId, totalMinutes }) => [userId, totalMinutes])).toEqual(
+      expect.arrayContaining([
+        [owner.userId, 10],
+        [memberId, 20],
+      ]),
+    );
+    expect(
+      (await timesheet(api, workspaceId, { from: date(0), to: date(0), userId: memberId })).data,
+    ).toMatchObject({
+      total: 1,
+      totalMinutes: 20,
+      items: [{ userId: memberId, issueId: issue.id }],
+    });
+  });
+
+  it('includes worklogs from every project in the workspace', async () => {
+    const { api, workspaceId } = await setup();
+    await createProject(api, { key: 'OPS', name: 'Operations' });
+    const member = await addProjectMember(api, 'OPS');
+    const project = member.projects({ projectKey: 'OPS' });
+    const issue = (
+      await project.issues.post({
+        title: 'Operations task',
+        columnId: (await project.get()).data!.columns[0]!.id,
+      })
+    ).data!;
+    await log(member, issue.id, 25, date(0));
+
+    const res = await timesheet(api, workspaceId, { from: date(0), to: date(0) });
+    expect(res.status).toBe(200);
+    expect(res.data).toMatchObject({
+      projectIds: expect.arrayContaining([expect.any(Number), expect.any(Number)]),
+      items: [{ projectRef: expect.stringMatching(/\.OPS$/), issueId: issue.id, totalMinutes: 25 }],
+      totalMinutes: 25,
+    });
+  });
+
+  it('excludes projects from another workspace and their authors', async () => {
+    const { owner, api, project, columnId, workspaceId } = await setup();
+    const issue = (await project.issues.post({ title: 'Local', columnId })).data!;
+    const other = await signUpTestUser();
+    const otherApi = authedApi(other.cookie);
+    await createProject(otherApi, { key: 'EXT', name: 'External' });
+    const externalProject = otherApi.projects({ projectKey: 'EXT' });
+    const externalIssue = (
+      await externalProject.issues.post({
+        title: 'External',
+        columnId: (await externalProject.get()).data!.columns[0]!.id,
+      })
+    ).data!;
+    await log(api, issue.id, 15, date(0));
+    await log(otherApi, externalIssue.id, 90, date(0));
+
+    const report = await timesheet(api, workspaceId, { from: date(0), to: date(0) });
+    expect(report.data).toMatchObject({
+      total: 1,
+      totalMinutes: 15,
+      items: [{ issueId: issue.id, userId: owner.userId }],
+      authors: [{ userId: owner.userId, totalMinutes: 15 }],
+    });
+    expect((await authors(api, workspaceId, date(0), date(0))).data).toEqual([
+      { userId: owner.userId, userName: 'Owner' },
+    ]);
+  });
+
+  it('requires workspace management and rejects an unknown workspace', async () => {
+    const { api, workspaceId } = await setup();
+    const outsider = authedApi((await signUpTestUser({ team: false })).cookie);
+    const from = date(0),
+      to = date(0);
+    expect((await timesheet(outsider, workspaceId, { from, to })).status).toBe(404);
+    expect((await authors(outsider, workspaceId, from, to)).status).toBe(404);
+    expect((await timesheet(api, 999999, { from, to })).status).toBe(404);
+  });
+});

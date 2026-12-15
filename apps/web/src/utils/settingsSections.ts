@@ -74,7 +74,14 @@ export function formerSectionHref(
 // The entries of the main sidebar's top group a 'work' section can follow. A section follows
 // its entry even while that entry is hidden, so it keeps its place.
 export type WorkAnchor =
-  'inbox' | 'dashboards' | 'work-items' | 'initiatives' | 'cycles' | 'documents' | 'notes';
+  | 'inbox'
+  | 'dashboards'
+  | 'reports'
+  | 'work-items'
+  | 'initiatives'
+  | 'cycles'
+  | 'documents'
+  | 'notes';
 
 export const workSectionsAfter = (sections: SettingsSection[], anchor: WorkAnchor) =>
   sections.filter((s) => (s.after ?? 'inbox') === anchor);

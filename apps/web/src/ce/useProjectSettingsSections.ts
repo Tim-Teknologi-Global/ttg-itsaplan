@@ -1,9 +1,11 @@
 'use client';
 
-import { ClipboardList, Workflow } from 'lucide-react';
+import { ClipboardList, FileBarChart, Workflow } from 'lucide-react';
+import { useCurrentWorkspace } from '@/hooks/useCurrentWorkspace';
 import type { ProjectDetail } from '@/lib/api/endpoints/projects';
 import { usePermissions } from '@/hooks/usePermissions';
 import type { SettingsSection } from '@/utils/settingsSections';
+import ReportsPage from '@/features/reports/ReportsPage';
 import SettingsFormsPreview from '@/features/settings/components/forms/SettingsFormsPreview';
 import SettingsWorkflowsPreview from '@/features/settings/components/workflows/SettingsWorkflowsPreview';
 
@@ -18,6 +20,7 @@ export default function useProjectSettingsSections(
   core: SettingsSection[],
 ): SettingsSection[] {
   const { isAdmin } = usePermissions(project);
+  const workspace = useCurrentWorkspace();
   const sections = insertAfter(core, 'schedules', {
     slug: 'workflows',
     icon: Workflow,
@@ -25,6 +28,20 @@ export default function useProjectSettingsSections(
     group: 'ai-team',
     Component: SettingsWorkflowsPreview,
   });
+  if (
+    workspace &&
+    !workspace.locked &&
+    (workspace.role === 'owner' || workspace.role === 'admin')
+  ) {
+    sections.splice(sections.findIndex((section) => section.slug === 'dashboards') + 1, 0, {
+      slug: 'reports',
+      icon: FileBarChart,
+      resource: 'work_items',
+      group: 'work',
+      after: 'dashboards',
+      Component: ReportsPage,
+    });
+  }
   if (!isAdmin) return sections;
   return insertAfter(sections, 'webhooks', {
     slug: 'forms',

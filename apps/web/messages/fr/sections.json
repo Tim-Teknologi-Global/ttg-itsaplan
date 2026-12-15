@@ -143,6 +143,10 @@
     "ai-agents": {
       "label": "Agents",
       "description": "Des comptes bots auxquels vous pouvez déléguer des tickets."
+    },
+    "reports": {
+      "label": "Reports",
+      "description": "Workspace reports."
     }
   },
   "previews": {

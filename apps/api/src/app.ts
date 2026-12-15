@@ -242,6 +242,7 @@ export const app = new Elysia()
                 name: 'Analytics',
                 description: 'Project metrics: stats, pulse, throughput, breakdowns, activity',
               },
+              { name: 'Reports', description: 'Workspace timesheet reports' },
               { name: 'Charts', description: 'Chart specs an agent builds to show in a chat' },
               {
                 name: 'Webhook test',

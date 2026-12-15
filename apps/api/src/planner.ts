@@ -36,6 +36,7 @@ import { noteBoardRoutes } from './modules/note-boards';
 import { documentRoutes } from './modules/documents';
 import { mentionRoutes } from './modules/mentions';
 import { analyticsRoutes } from './modules/analytics';
+import { reportRoutes } from './modules/reports';
 import { chartRoutes } from './modules/charts';
 import { settingsRoutes } from './modules/settings';
 import { godRoutes } from './modules/god';
@@ -119,6 +120,7 @@ export const planner = new Elysia({ name: 'planner' })
   .use(documentRoutes)
   .use(mentionRoutes)
   .use(analyticsRoutes)
+  .use(reportRoutes)
   .use(chartRoutes)
   .use(notificationRoutes)
   .use(notificationSettingsRoutes)

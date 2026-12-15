@@ -1,0 +1,22 @@
+{
+  "title": "Timesheet",
+  "allProjects": "All projects in this workspace",
+  "from": "From",
+  "to": "To",
+  "author": "Log author",
+  "everyone": "Everyone",
+  "issue": "Issue",
+  "total": "Total",
+  "hours": "hours",
+  "overall": "Report total",
+  "loading": "Loading timesheet…",
+  "error": "Could not load timesheet.",
+  "retry": "Retry",
+  "empty": "No worklogs in this period.",
+  "previous": "Previous",
+  "next": "Next",
+  "denied": "You do not have access to reports.",
+  "invalidRange": "Choose valid dates with the start on or before the end.",
+  "minutes": "minutes",
+  "partial": "partial"
+}

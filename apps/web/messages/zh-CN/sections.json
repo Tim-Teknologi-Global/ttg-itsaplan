@@ -143,6 +143,10 @@
     "ai-agents": {
       "label": "AI 代理",
       "description": "在该项目中工作的 AI 代理。"
+    },
+    "reports": {
+      "label": "Reports",
+      "description": "Workspace reports."
     }
   },
   "previews": {

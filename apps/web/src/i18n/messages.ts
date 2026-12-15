@@ -26,6 +26,7 @@ import onboarding from '../../messages/en/onboarding.json';
 import palette from '../../messages/en/palette.json';
 import permissions from '../../messages/en/permissions.json';
 import projects from '../../messages/en/projects.json';
+import reports from '../../messages/en/reports.json';
 import sections from '../../messages/en/sections.json';
 import settings from '../../messages/en/settings.json';
 import shell from '../../messages/en/shell.json';
@@ -59,6 +60,7 @@ const coreMessages = {
   invite,
   mcp,
   projects,
+  reports,
   aiChat,
   inbox,
   permissions,

@@ -143,6 +143,10 @@
     "ai-agents": {
       "label": "ИИ-агенты",
       "description": "ИИ-агенты, которые работают в этом проекте."
+    },
+    "reports": {
+      "label": "Reports",
+      "description": "Workspace reports."
     }
   },
   "previews": {

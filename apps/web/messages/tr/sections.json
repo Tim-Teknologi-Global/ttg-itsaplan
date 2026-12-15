@@ -143,6 +143,10 @@
     "ai-agents": {
       "label": "Yapay Zekâ Ajanları",
       "description": "Bu projede çalışan yapay zekâ ajanları."
+    },
+    "reports": {
+      "label": "Reports",
+      "description": "Workspace reports."
     }
   },
   "previews": {

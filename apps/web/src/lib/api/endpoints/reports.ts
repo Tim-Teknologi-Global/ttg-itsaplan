@@ -1,0 +1,48 @@
+import { request } from '@/lib/api/core/client';
+
+export interface TimesheetItem {
+  userId: string;
+  userName: string;
+  issueId: number;
+  projectRef: string;
+  sequenceNumber: number;
+  title: string;
+  days: Record<string, number>;
+  totalMinutes: number;
+}
+export interface Timesheet {
+  items: TimesheetItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  from: string;
+  to: string;
+  projectIds: number[];
+  authors: {
+    userId: string;
+    userName: string;
+    days: Record<string, number>;
+    totalMinutes: number;
+  }[];
+  days: Record<string, number>;
+  totalMinutes: number;
+}
+export interface TimesheetQuery {
+  from: string;
+  to: string;
+  userId?: string;
+  page?: number;
+  pageSize?: number;
+}
+const params = (query: object) =>
+  new URLSearchParams(
+    Object.entries(query)
+      .filter(([, value]) => value != null)
+      .map(([key, value]) => [key, String(value)]),
+  );
+export const getTimesheet = (workspaceId: number, query: TimesheetQuery) =>
+  request<Timesheet>(`/workspaces/${workspaceId}/reports/timesheet?${params(query)}`);
+export const getTimesheetAuthors = (workspaceId: number, from: string, to: string) =>
+  request<{ userId: string; userName: string }[]>(
+    `/workspaces/${workspaceId}/reports/timesheet/authors?${params({ from, to })}`,
+  );
