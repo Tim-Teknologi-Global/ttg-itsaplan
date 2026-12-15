@@ -9,6 +9,11 @@ export const timesheetQuery = t.Object({
   ...pageQueryFields,
 });
 export const authorQuery = t.Object({ from: t.String(), to: t.String() });
+export const exportQuery = t.Object({
+  from: t.String(),
+  to: t.String(),
+  userId: t.Optional(t.String()),
+});
 const author = t.Object({ userId: t.String(), userName: t.String() });
 const daily = t.Record(t.String(), t.Number());
 const item = t.Object({

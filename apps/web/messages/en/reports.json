@@ -18,5 +18,9 @@
   "empty": "No worklogs in this period.",
   "previous": "Previous",
   "next": "Next",
-  "partial": "partial"
+  "partial": "partial",
+  "export": "Export Excel",
+  "exporting": "Exporting…",
+  "exportSuccess": "Timesheet exported.",
+  "exportFailed": "Could not export timesheet."
 }

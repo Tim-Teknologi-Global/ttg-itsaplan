@@ -1,4 +1,4 @@
-import { request } from '@/lib/api/core/client';
+import { API_URL, apiFailure, request } from '@/lib/api/core/client';
 
 export interface TimesheetItem {
   userId: string;
@@ -42,6 +42,19 @@ const params = (query: object) =>
   );
 export const getTimesheet = (workspaceId: number, query: TimesheetQuery) =>
   request<Timesheet>(`/workspaces/${workspaceId}/reports/timesheet?${params(query)}`);
+export async function downloadTimesheet(
+  workspaceId: number,
+  query: Pick<TimesheetQuery, 'from' | 'to' | 'userId'>,
+) {
+  const search = params(query);
+  const response = await fetch(
+    `${API_URL}/workspaces/${workspaceId}/reports/timesheet/export?${search}`,
+    { credentials: 'include', cache: 'no-store' },
+  );
+  if (!response.ok) throw await apiFailure(response);
+  return response.blob();
+}
+
 export const getTimesheetAuthors = (workspaceId: number, from: string, to: string) =>
   request<{ userId: string; userName: string }[]>(
     `/workspaces/${workspaceId}/reports/timesheet/authors?${params({ from, to })}`,

@@ -13,6 +13,7 @@ import { useReportFilters } from './useReportFilters';
 import { useTimesheetRefresh } from './useTimesheetRefresh';
 import ReportsFilters from './components/ReportsFilters';
 import TimesheetTable from './components/TimesheetTable';
+import ReportsExportButton from './components/ReportsExportButton';
 
 export default function ReportsPage() {
   const workspace = useCurrentWorkspace();
@@ -24,7 +25,8 @@ export default function ReportsPage() {
   const from = filters.from || '';
   const to = filters.to || '';
   const rangeValid = !!from && !!to && validReportRange(from, to);
-  const params = { from, to, userId: filters.userId || undefined, ...paging.params };
+  const userId = filters.userId || undefined;
+  const params = { from, to, userId, ...paging.params };
   const query = useTimesheetQuery(workspace?.id ?? 0, params, canView && rangeValid);
   const authors = useTimesheetAuthorsQuery(workspace?.id ?? 0, from, to, canView && rangeValid);
   const days = useMemo(() => (rangeValid ? reportDays(from, to) : []), [from, to, rangeValid]);
@@ -38,11 +40,20 @@ export default function ReportsPage() {
     );
   return (
     <main className="space-y-5 overflow-auto p-6">
-      <header>
-        <h1 className="text-2xl font-semibold">
-          {t('title')} · {workspace.name}
-        </h1>
-        <p className="text-muted-foreground">{t('allProjects')}</p>
+      <header className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold">
+            {t('title')} · {workspace.name}
+          </h1>
+          <p className="text-muted-foreground">{t('allProjects')}</p>
+        </div>
+        <ReportsExportButton
+          workspaceId={workspace.id}
+          from={from}
+          to={to}
+          userId={userId}
+          disabled={!rangeValid || query.isLoading || !query.data?.total}
+        />
       </header>
       <ReportsFilters {...filters} authors={authors.data ?? []} />
       {!rangeValid ? (

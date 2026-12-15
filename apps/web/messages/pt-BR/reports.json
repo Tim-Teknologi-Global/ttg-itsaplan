@@ -18,5 +18,9 @@
   "denied": "You do not have access to reports.",
   "invalidRange": "Choose valid dates with the start on or before the end.",
   "minutes": "minutes",
-  "partial": "partial"
+  "partial": "partial",
+  "export": "Export Excel",
+  "exporting": "Exporting…",
+  "exportSuccess": "Timesheet exported.",
+  "exportFailed": "Could not export timesheet."
 }

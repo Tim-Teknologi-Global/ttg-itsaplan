@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { authedApi, type Api, createProject } from '#tests/helpers/app';
+import ExcelJS from 'exceljs';
+import { app, authedApi, type Api, createProject } from '#tests/helpers/app';
 import { signUpTestUser } from '#tests/helpers/auth';
 import { addProjectMember, joinProject } from '#tests/helpers/members';
 import { resetDb } from '#tests/helpers/db';
@@ -28,6 +29,8 @@ const timesheet = (
   workspaceId: number,
   query: { from: string; to: string; [key: string]: unknown },
 ) => api.workspaces({ workspaceId }).reports.timesheet.get({ query });
+const exportTimesheet = (api: Api, workspaceId: number, from: string, to: string) =>
+  api.workspaces({ workspaceId }).reports.timesheet.export.get({ query: { from, to } });
 const authors = (api: Api, workspaceId: number, from: string, to: string) =>
   api.workspaces({ workspaceId }).reports.timesheet.authors.get({ query: { from, to } });
 
@@ -98,6 +101,40 @@ describe('workspace timesheet', () => {
     const filtered = await timesheet(api, workspaceId, { from, to, userId: owner.userId });
     expect(filtered.data!.totalMinutes).toBe(30);
     expect(filtered.data!.items).toHaveLength(2);
+  });
+
+  it('exports a readable workbook with numeric hours and safe string cells', async () => {
+    const { owner, api, project, columnId, workspaceId } = await setup();
+    const issue = (await project.issues.post({ title: '=formula', columnId })).data!;
+    await log(api, issue.id, 90, date(0));
+    const from = date(0);
+    const response = await exportTimesheet(api, workspaceId, from, from);
+    expect(response.status).toBe(200);
+    const raw = await response;
+    expect(raw.response.headers.get('content-type')).toContain('spreadsheetml.sheet');
+    expect(raw.response.headers.get('content-disposition')).toBe(
+      `attachment; filename="timesheet-${from}-${from}.xlsx"`,
+    );
+    const workbook = new ExcelJS.Workbook();
+    const binary = await app.handle(
+      new Request(
+        `http://localhost/workspaces/${workspaceId}/reports/timesheet/export?from=${from}&to=${from}`,
+        { headers: { cookie: owner.cookie } },
+      ),
+    );
+    await workbook.xlsx.load(await binary.arrayBuffer());
+    const sheet = workbook.getWorksheet('Timesheet')!;
+    expect(sheet.getRow(2).values).toContain(owner.userId);
+    expect(sheet.getRow(4).getCell(1).value).toMatch(new RegExp(`\\.MKT-${issue.sequenceNumber}$`));
+    expect(sheet.getRow(4).getCell(2).value).toBe('=formula');
+    expect(sheet.getRow(4).getCell(3).value).toBe(1.5);
+    expect(sheet.getRow(4).getCell(4).value).toBe(1.5);
+    expect(sheet.getRow(5).values).toContain('Author total');
+    expect(sheet.getRow(5).getCell(3).value).toBe(1.5);
+    expect(sheet.getRow(5).getCell(4).value).toBe(1.5);
+    expect(sheet.getRow(6).getCell(1).value).toBe('Report total');
+    expect(sheet.getRow(6).getCell(3).value).toBe(1.5);
+    expect((await exportTimesheet(api, workspaceId, '2025-02-30', '2025-03-01')).status).toBe(400);
   });
 
   it('lists distinct authors with worklogs in range and returns empty reports when none match', async () => {
