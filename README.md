@@ -4,7 +4,7 @@
 
 # The open-source Linear alternative<br>where AI agents take issues like teammates
 
-Use it as a regular issue tracker from day one. When you are ready, give an agent an issue the
+Use it as a regular issue tracker from day one. When you are re ady, give an agent an issue the
 way you give it to a colleague, and review the result yourself or let another agent check it.
 Put agents on a schedule, or build a workflow that passes an issue from agent to agent.
 Self-hosted on your own server, or hosted for you in It's a Plan Cloud.
