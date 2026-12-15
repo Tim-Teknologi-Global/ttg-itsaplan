@@ -22,6 +22,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/tim-teknologi-global/ttg-itsaplan
 
 jobs:
   build:
@@ -62,7 +63,7 @@ jobs:
           platforms: linux/${{ matrix.platform.arch }}
           cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.platform.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.platform.arch }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository }}-${{ matrix.service }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.IMAGE_PREFIX }}-${{ matrix.service }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Keep the digest for the manifest
         run: |
@@ -107,7 +108,7 @@ jobs:
       # Exact, floating minor/major, and latest tags; prereleases only get their exact tag.
       - name: Tag the manifest
         env:
-          IMAGE: ${{ env.REGISTRY }}/${{ github.repository }}-${{ matrix.service }}
+          IMAGE: ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
