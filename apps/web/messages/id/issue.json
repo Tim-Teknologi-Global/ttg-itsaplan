@@ -114,7 +114,10 @@
     "archive": "Arsipkan issue",
     "delete": "Hapus issue",
     "shareIssue": "Bagikan issue",
-    "move": "Pindahkan ke proyek lain"
+    "move": "Pindahkan ke proyek lain",
+    "exportIssue": "Export Issue",
+    "exportSuccess": "Issue exported.",
+    "exportFailed": "Could not export issue."
   },
   "actions": {
     "deleteTitle": "Hapus issue",

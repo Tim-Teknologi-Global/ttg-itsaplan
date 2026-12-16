@@ -55,6 +55,27 @@ export async function downloadTimesheet(
   return response.blob();
 }
 
+export interface PlannerIssue {
+  id: number;
+  projectId: number;
+  projectRef: string;
+  projectName: string;
+  identifier: string;
+  sequenceNumber: number;
+  title: string;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  status: string;
+  completed: boolean;
+  startDate: string | null;
+  dueDate: string | null;
+}
+
+export const getPlanner = (workspaceId: number, from: string, to: string) =>
+  request<{ items: PlannerIssue[]; projectIds: number[] }>(
+    `/workspaces/${workspaceId}/reports/planner?${params({ from, to })}`,
+  );
+
 export const getTimesheetAuthors = (workspaceId: number, from: string, to: string) =>
   request<{ userId: string; userName: string }[]>(
     `/workspaces/${workspaceId}/reports/timesheet/authors?${params({ from, to })}`,

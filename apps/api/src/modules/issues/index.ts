@@ -2,6 +2,7 @@ import { Elysia, t, type DocumentDecoration } from 'elysia';
 import { applyActionBody } from '#modules/actions/model';
 import { applyAction } from '#modules/actions/service';
 import { listIssueAgentRuns, getIssueAgentRunTrace } from './agent-runs';
+import { issueWorkbook } from './export';
 import { mcpCompactTool, mcpTool } from '#mcp/generate';
 import { noContent } from '#shared/http';
 import {
@@ -932,9 +933,31 @@ export const issueRoutes = new Elysia({ name: 'issues', detail: { tags: ['Issues
     },
   )
 
-  // Reads the full issue including its custom field values. The handler fetches the
-  // issue for the response, so it asserts access on that row instead of using the
-  // workItem guard, which would resolve the project id a second time.
+  .get(
+    '/issues/:issueId/export',
+    async ({ params, user, request, set }) => {
+      const issue = await getIssue(params.issueId);
+      if (!issue) throw new HttpError(404, 'Issue not found');
+      await assertPermission(issue.projectId, user, 'work_items', 'read');
+      await assertMcpAllowed(issue.projectId, request.headers);
+      const workbook = await issueWorkbook(issue);
+      set.headers['content-type'] =
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      set.headers['content-disposition'] = `attachment; filename="issue-${issue.id}.xlsx"`;
+      set.headers['cache-control'] = 'private, no-store';
+      return workbook;
+    },
+    {
+      params: issueParams,
+      response: { 200: t.Any(), ...commonErrors },
+      detail: {
+        summary: 'Export an issue to Excel',
+        ...requiresPermission(['work_items', 'read']),
+      },
+    },
+  )
+
+  // Authorize the same issue row used for the response.
   .get(
     '/issues/:issueId',
     async ({ params, user, request }) => {

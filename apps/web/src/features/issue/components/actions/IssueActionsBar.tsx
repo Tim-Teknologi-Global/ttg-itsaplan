@@ -6,6 +6,7 @@ import {
   ArchiveRestore,
   Check,
   ClipboardCopy,
+  Download,
   FolderInput,
   GitBranch,
   Globe,
@@ -42,6 +43,7 @@ import MoveIssueDialog from './MoveIssueDialog';
 import IssueDocumentSharesNotice from './IssueDocumentSharesNotice';
 import IssueFavoriteButton from './IssueFavoriteButton';
 import IssueActionsMenu, { type IssueActionItem } from './IssueActionsMenu';
+import { downloadIssue } from '@/lib/api/endpoints/issues';
 import { useTranslations } from 'next-intl';
 
 // The issue detail Actions: the manual actions whose condition matches this
@@ -67,6 +69,8 @@ export default function IssueActionsBar({
   const qc = useQueryClient();
   const canEdit = can('work_items', 'edit');
   const canDelete = can('work_items', 'delete');
+  const canRead = can('work_items', 'read');
+  const exportingIssue = useRef(false);
   const canShare = canEdit && project.sharingEnabled;
   const actionsQuery = useQuickActionsQuery(project.project.ref);
   const { archive, dialog: archiveDialog } = useArchiveAction(project);
@@ -133,6 +137,39 @@ export default function IssueActionsBar({
   // Each action once: a button from sm up, an item of one menu on a phone. An action the
   // user may not take is left out of both.
   const items: IssueActionItem[] = [
+    ...(canRead
+      ? [
+          {
+            key: 'exportIssue',
+            label: t('exportIssue'),
+            icon: <Download className="size-4" />,
+            run: async () => {
+              if (exportingIssue.current) return;
+              exportingIssue.current = true;
+              try {
+                const blob = await downloadIssue(issue.id);
+                const url = URL.createObjectURL(blob);
+                const anchor = document.createElement('a');
+                anchor.href = url;
+                anchor.download = `${issue.identifier.replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`;
+                anchor.hidden = true;
+                try {
+                  document.body.append(anchor);
+                  anchor.click();
+                } finally {
+                  anchor.remove();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }
+                toast.success(t('exportSuccess'));
+              } catch {
+                toast.error(t('exportFailed'));
+              } finally {
+                exportingIssue.current = false;
+              }
+            },
+          },
+        ]
+      : []),
     {
       key: 'copyLink',
       label: t('copyShortLink'),

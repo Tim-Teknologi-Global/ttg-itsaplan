@@ -15,6 +15,8 @@ import {
 } from './model';
 import { listAuthors, listTimesheet } from './service';
 import { exportTimesheet } from './export';
+import { plannerQuery, PlannerResponse } from './planner-model';
+import { plannerIssues } from './planner';
 
 export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Reports'] } })
   .use(authContext)
@@ -32,6 +34,18 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
       },
     },
   })
+  .get(
+    '/workspaces/:workspaceId/reports/planner',
+    ({ params, query, user, request, selfUserId }) =>
+      plannerIssues(params.workspaceId, requireUser(user).id, request.headers, query, selfUserId),
+    {
+      params: reportParams,
+      query: plannerQuery,
+      reportAccess: true,
+      response: { 200: PlannerResponse, ...commonErrors },
+      detail: { summary: 'Get workspace Planner issues' },
+    },
+  )
   .get(
     '/workspaces/:workspaceId/reports/timesheet',
     ({ params, query, request, selfUserId }) =>

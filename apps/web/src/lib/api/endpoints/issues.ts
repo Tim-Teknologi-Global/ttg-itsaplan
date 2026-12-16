@@ -2,11 +2,20 @@ import type { CycleStatus } from '@/lib/api/endpoints/cycles';
 import type { StateType } from '@/lib/api/endpoints/columns';
 import type { ActionEffect, ActionBlocks, ActionInputs } from '@/lib/api/endpoints/actions';
 import type { InitiativeStatus } from '@/lib/api/endpoints/initiatives';
-import { request } from '@/lib/api/core/client';
+import { API_URL, apiFailure, request } from '@/lib/api/core/client';
 import type { AgentRunTrigger } from '@/lib/api/endpoints/agents';
 import type { Checklist } from '@/lib/api/endpoints/checklists';
 import type { CustomFieldType } from '@/lib/api/endpoints/customFields';
 import type { DevelopmentLink, LinkedRepositoryIssue } from '@/lib/api/endpoints/git';
+
+export async function downloadIssue(issueId: number) {
+  const response = await fetch(`${API_URL}/issues/${issueId}/export`, {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!response.ok) throw await apiFailure(response);
+  return response.blob();
+}
 
 // The subtask disposition as the delete route takes it: a query string, since a
 // DELETE carries no body.

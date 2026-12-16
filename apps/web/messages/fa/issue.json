@@ -114,7 +114,10 @@
     "archive": "بایگانی تسک",
     "delete": "حذف تسک",
     "shareIssue": "اشتراک‌گذاری تسک",
-    "move": "انتقال به پروژه دیگر"
+    "move": "انتقال به پروژه دیگر",
+    "exportIssue": "Export Issue",
+    "exportSuccess": "Issue exported.",
+    "exportFailed": "Could not export issue."
   },
   "actions": {
     "deleteTitle": "حذف تسک",

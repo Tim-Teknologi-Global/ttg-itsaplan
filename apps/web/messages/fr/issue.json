@@ -114,7 +114,10 @@
     "archive": "Archiver le ticket",
     "delete": "Supprimer le ticket",
     "shareIssue": "Partager le ticket",
-    "move": "Déplacer vers un autre projet"
+    "move": "Déplacer vers un autre projet",
+    "exportIssue": "Export Issue",
+    "exportSuccess": "Issue exported.",
+    "exportFailed": "Could not export issue."
   },
   "actions": {
     "deleteTitle": "Supprimer le ticket",
