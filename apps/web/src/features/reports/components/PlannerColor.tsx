@@ -11,6 +11,8 @@ const colors = {
   yellow: '#FEF3C7',
   peach: '#FFEDD5',
   rose: '#FFE4E6',
+  red: '#FECACA',
+  orange: '#FED7AA',
   lavender: '#EDE9FE',
 };
 export function plannerColor(color?: string) {
@@ -35,7 +37,7 @@ export default function PlannerColor({
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-auto space-y-2 p-2">
-        <div className="flex gap-2">
+        <div className="grid grid-cols-4 gap-2">
           {(Object.keys(colors) as (keyof typeof colors)[]).map((name) => (
             <button
               key={name}

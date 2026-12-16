@@ -58,6 +58,17 @@
     "yellow": "Yellow",
     "peach": "Peach",
     "rose": "Rose",
-    "lavender": "Lavender"
+    "lavender": "Lavender",
+    "red": "Pastel red",
+    "orange": "Pastel orange",
+    "newTask": "New Task",
+    "pickProject": "Choose a project",
+    "createUnavailable": "Cannot create issues in this project.",
+    "cancel": "Cancel",
+    "exportIssue": "Export Issue",
+    "exporting": "Exporting…",
+    "exportFailed": "Could not export Planner issues.",
+    "refresh": "Refresh",
+    "createOnDay": "Create issue for {person} on {day}"
   }
 }

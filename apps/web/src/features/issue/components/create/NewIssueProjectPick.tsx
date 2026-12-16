@@ -14,8 +14,8 @@ export default function NewIssueProjectPick({
   trigger,
   ...pick
 }: {
-  project: ProjectDetail;
-  choices: ProjectDetail[];
+  project: Pick<ProjectDetail, 'project'>;
+  choices: { project: Pick<ProjectDetail['project'], 'id' | 'key' | 'name'> }[];
   onChange: (projectId: number) => void;
   trigger?: ReactNode;
 } & Pick<

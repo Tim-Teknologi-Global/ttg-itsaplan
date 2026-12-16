@@ -11,7 +11,7 @@ import { getIssueFieldValues, type IssueRow } from './service';
 const maxDataRows = 1_048_575;
 type Cell = string | number | boolean | Date | null | undefined;
 
-export async function issueWorkbook(issue: IssueRow) {
+async function issueSheets(issue: IssueRow) {
   const [
     [projectInfo],
     status,
@@ -43,78 +43,120 @@ export async function issueWorkbook(issue: IssueRow) {
     getIssueFieldValues(issue.id),
     listAttachments(issue.id),
   ]);
-  const workbook = new ExcelJS.Workbook();
-  const overview = table(
-    workbook,
-    'Overview',
-    ['Field', 'Value'],
-    [24, 86],
-    [
-      ['Issue key', issue.identifier],
-      ['Issue ID', issue.id],
-      ['Summary', issue.title],
-      ['Project', projectInfo?.name],
-      ['Project key', projectInfo?.key],
-      ['Issue type', type[0]?.name],
-      ['Status', status[0]?.name],
-      ['Priority', issue.priority],
-      ['Creator', creator],
-      ['Creator ID', issue.createdByUserId],
-      ['Assignee', assignee],
-      ['Assignee ID', issue.assigneeUserId],
-      ['Created (UTC)', new Date(issue.createdAt)],
-      ['Updated (UTC)', new Date(issue.updatedAt)],
-      ['Start date', date(issue.startDate)],
-      ['Due date', date(issue.dueDate)],
-      ['Description', issue.description],
-      ['Estimate points', issue.estimatePoints],
-      ['Estimate minutes', issue.estimateMinutes],
-      ['Time spent (hours)', issue.loggedMinutes / 60],
+  const overview: [string, Cell][] = [
+    ['Issue key', issue.identifier],
+    ['Issue ID', issue.id],
+    ['Summary', issue.title],
+    ['Project', projectInfo?.name],
+    ['Project key', projectInfo?.key],
+    ['Issue type', type[0]?.name],
+    ['Status', status[0]?.name],
+    ['Priority', issue.priority],
+    ['Creator', creator],
+    ['Creator ID', issue.createdByUserId],
+    ['Assignee', assignee],
+    ['Assignee ID', issue.assigneeUserId],
+    ['Created (UTC)', new Date(issue.createdAt)],
+    ['Updated (UTC)', new Date(issue.updatedAt)],
+    ['Start date', date(issue.startDate)],
+    ['Due date', date(issue.dueDate)],
+    ['Description', issue.description],
+    ['Estimate points', issue.estimatePoints],
+    ['Estimate minutes', issue.estimateMinutes],
+    ['Time spent (hours)', issue.loggedMinutes / 60],
+  ];
+  return {
+    overview,
+    details: [
+      sheetData(
+        'Watchers',
+        ['Name', 'User ID'],
+        [28, 38],
+        watchers.map((w) => [w.name, w.userId]),
+      ),
+      sheetData(
+        'Comments',
+        ['Author', 'Author ID', 'Posted (UTC)', 'Comment', 'Comment ID', 'Reply to'],
+        [28, 38, 24, 80, 15, 15],
+        comments.map((c) => [
+          c.actorName,
+          c.actorUserId,
+          new Date(c.createdAt),
+          c.body,
+          c.id,
+          c.replyToId,
+        ]),
+      ),
+      sheetData(
+        'Worklogs',
+        ['Author', 'Author ID', 'Date', 'Hours', 'Note'],
+        [28, 38, 16, 12, 80],
+        worklogs.map((w) => [w.userName, w.userId, date(w.spentOn), w.minutes / 60, w.note]),
+      ),
+      sheetData(
+        'Custom Fields',
+        ['Field', 'Value', 'End', 'Option IDs', 'Member IDs'],
+        [30, 48, 26, 25, 40],
+        fields.map((f) => [
+          f.name,
+          f.value,
+          f.valueEnd,
+          f.optionIds.join(', '),
+          f.userIds?.join(', '),
+        ]),
+      ),
+      sheetData(
+        'Attachments',
+        ['Filename', 'Content type', 'Size (bytes)', 'Uploaded (UTC)'],
+        [48, 32, 16, 24],
+        attachments.map((a) => [a.filename, a.contentType, a.sizeBytes, new Date(a.createdAt)]),
+      ),
     ],
-  );
-  overview.getColumn(1).font = { bold: true };
+  };
+}
+
+function sheetData(name: string, headers: string[], widths: number[], rows: Cell[][]) {
+  return { name, headers, widths, rows };
+}
+
+export async function issueWorkbook(issue: IssueRow) {
+  const { overview, details } = await issueSheets(issue);
+  const workbook = new ExcelJS.Workbook();
+  table(workbook, 'Overview', ['Field', 'Value'], [24, 86], overview).getColumn(1).font = {
+    bold: true,
+  };
+  for (const sheet of details) table(workbook, sheet.name, sheet.headers, sheet.widths, sheet.rows);
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+export async function issuesWorkbook(issues: IssueRow[]) {
+  const workbook = new ExcelJS.Workbook();
+  const overviews: Cell[][] = [];
+  let headers: string[] = ['Issue key', 'Issue ID'];
+  const sheets = new Map<string, ReturnType<typeof sheetData>>();
+  for (const issue of issues) {
+    const { overview, details } = await issueSheets(issue);
+    headers = overview.map(([label]) => label);
+    overviews.push(overview.map(([, value]) => value));
+    for (const { name, headers, widths, rows } of details) {
+      const sheet =
+        sheets.get(name) ??
+        sheetData(name, ['Issue key', 'Issue ID', ...headers], [20, 12, ...widths], []);
+      if (sheet.rows.length + rows.length > maxDataRows)
+        throw new HttpError(400, 'Issue export exceeds Excel row limit');
+      for (const row of rows) sheet.rows.push([issue.identifier, issue.id, ...row]);
+      sheets.set(name, sheet);
+    }
+  }
   table(
     workbook,
-    'Watchers',
-    ['Name', 'User ID'],
-    [28, 38],
-    watchers.map((w) => [w.name, w.userId]),
+    'Issues',
+    headers,
+    headers.map((header) => (['Summary', 'Description'].includes(header) ? 56 : 22)),
+    overviews,
   );
-  table(
-    workbook,
-    'Comments',
-    ['Author', 'Author ID', 'Posted (UTC)', 'Comment', 'Comment ID', 'Reply to'],
-    [28, 38, 24, 80, 15, 15],
-    comments.map((c) => [
-      c.actorName,
-      c.actorUserId,
-      new Date(c.createdAt),
-      c.body,
-      c.id,
-      c.replyToId,
-    ]),
-  );
-  table(
-    workbook,
-    'Worklogs',
-    ['Author', 'Author ID', 'Date', 'Hours', 'Note'],
-    [28, 38, 16, 12, 80],
-    worklogs.map((w) => [w.userName, w.userId, date(w.spentOn), w.minutes / 60, w.note]),
-  );
-  table(
-    workbook,
-    'Custom Fields',
-    ['Field', 'Value', 'End', 'Option IDs', 'Member IDs'],
-    [30, 48, 26, 25, 40],
-    fields.map((f) => [f.name, f.value, f.valueEnd, f.optionIds.join(', '), f.userIds?.join(', ')]),
-  );
-  table(
-    workbook,
-    'Attachments',
-    ['Filename', 'Content type', 'Size (bytes)', 'Uploaded (UTC)'],
-    [48, 32, 16, 24],
-    attachments.map((a) => [a.filename, a.contentType, a.sizeBytes, new Date(a.createdAt)]),
-  );
+  for (const sheet of sheets.values())
+    table(workbook, sheet.name, sheet.headers, sheet.widths, sheet.rows);
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 

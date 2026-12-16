@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { authedApi, createProject } from '#tests/helpers/app';
+import ExcelJS from 'exceljs';
+import { app, authedApi, createProject } from '#tests/helpers/app';
 import { signUpTestUser } from '#tests/helpers/auth';
 import { resetDb } from '#tests/helpers/db';
 import { joinProject } from '#tests/helpers/members';
@@ -53,6 +54,34 @@ describe('workspace Planner', () => {
     const own = await member.api.workspaces({ workspaceId }).reports.planner.get({ query });
     expect(own.status).toBe(200);
     expect(own.data?.items.map((issue) => issue.id)).toEqual([scheduled.id]);
+    expect(full.data?.assignees.map(({ id }) => id)).toContain(member.userId);
+    const empty = await api.workspaces({ workspaceId }).reports.planner.get({
+      query: { from: '2027-01-01', to: '2027-01-01' },
+    });
+    expect(empty.data?.assignees.map(({ id }) => id)).toContain(member.userId);
+    expect(empty.data?.projects).toHaveLength(2);
+    await member.api.issues({ issueId: scheduled.id }).comments.post({ body: 'Planner note' });
+    const download = (cookie: string, extra = {}) =>
+      app.handle(
+        new Request(
+          `http://localhost/workspaces/${workspaceId}/reports/planner/export?${new URLSearchParams({ ...query, ...extra })}`,
+          { headers: { cookie } },
+        ),
+      );
+    const response = await download(member.cookie);
+    expect(response.status).toBe(200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await response.arrayBuffer());
+    expect(workbook.getWorksheet('Issues')!.getColumn(2).values).toEqual([
+      undefined,
+      'Issue ID',
+      scheduled.id,
+    ]);
+    expect(workbook.getWorksheet('Comments')!.getCell('F2').value).toBe('Planner note');
+    const filtered = new ExcelJS.Workbook();
+    await filtered.xlsx.load(await (await download(owner.cookie, { q: 'other' })).arrayBuffer());
+    expect(filtered.getWorksheet('Issues')!.getCell('B2').value).toBe(other.id);
+    expect(filtered.getWorksheet('Issues')!.rowCount).toBe(2);
     const outsider = authedApi((await signUpTestUser()).cookie);
     expect((await outsider.workspaces({ workspaceId }).reports.planner.get({ query })).status).toBe(
       404,

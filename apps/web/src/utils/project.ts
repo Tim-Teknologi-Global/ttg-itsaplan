@@ -82,7 +82,7 @@ export function assignableMembers(assignees: Assignee[]): Assignee[] {
 // and nothing new is planned into it; a default assignee whose account is deactivated is
 // dropped the same way.
 export function newIssueInput(
-  project: ProjectDetail,
+  project: Omit<ProjectDetail, 'issues'>,
   defaults: NewIssueDefaults,
   userId: string | null,
 ): NewIssueInput {

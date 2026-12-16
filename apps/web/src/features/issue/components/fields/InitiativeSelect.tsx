@@ -13,7 +13,7 @@ export default function InitiativeSelect({
   trigger,
   defaultOpen = false,
 }: {
-  project: ProjectDetail;
+  project: Pick<ProjectDetail, 'project'>;
   value: PickedInitiative | null;
   onChange: (initiative: PickedInitiative | null) => void;
   // Replaces the pill where a caller needs its own (a Timeline cell).

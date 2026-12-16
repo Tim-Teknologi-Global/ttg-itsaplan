@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { type Editor } from '@tiptap/react';
 import { MoreHorizontal } from 'lucide-react';
 import type { IssueTemplate } from '@/lib/api/endpoints/issueTemplates';
@@ -65,14 +65,14 @@ export default function NewIssueModal({
   onClose,
   onCreated,
 }: {
-  project: ProjectDetail;
+  project: Omit<ProjectDetail, 'issues'>;
   defaults: NewIssueDefaults;
   // What the issue is being created for, named in the header after the title
   // ("Subtask of ISS-12", "Blocked by ISS-12").
   crumb?: string;
   // On a board: the projects the issue can be created in. Picking another one opens the
   // dialog again for that project.
-  projectChoices?: ProjectDetail[];
+  projectChoices?: ComponentProps<typeof NewIssueProjectPick>['choices'];
   onProjectChange?: (projectId: number) => void;
   onClose: () => void;
   onCreated: (created: Issue) => void;

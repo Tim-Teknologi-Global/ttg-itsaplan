@@ -71,10 +71,42 @@ export interface PlannerIssue {
   dueDate: string | null;
 }
 
+export type PlannerProject = {
+  id: number;
+  ref: string;
+  name: string;
+  canRead: boolean;
+  canCreate: boolean;
+};
+
 export const getPlanner = (workspaceId: number, from: string, to: string) =>
-  request<{ items: PlannerIssue[]; projectIds: number[] }>(
-    `/workspaces/${workspaceId}/reports/planner?${params({ from, to })}`,
+  request<{
+    items: PlannerIssue[];
+    projectIds: number[];
+    projects: PlannerProject[];
+    assignees: { id: string; name: string; projectIds: number[] }[];
+  }>(`/workspaces/${workspaceId}/reports/planner?${params({ from, to })}`);
+
+export async function downloadPlanner(
+  workspaceId: number,
+  query: {
+    from: string;
+    to: string;
+    projectId?: string;
+    assignee?: string;
+    q?: string;
+  },
+) {
+  const response = await fetch(
+    `${API_URL}/workspaces/${workspaceId}/reports/planner/export?${params(query)}`,
+    {
+      credentials: 'include',
+      cache: 'no-store',
+    },
   );
+  if (!response.ok) throw await apiFailure(response);
+  return response.blob();
+}
 
 export const getTimesheetAuthors = (workspaceId: number, from: string, to: string) =>
   request<{ userId: string; userName: string }[]>(

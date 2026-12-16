@@ -21,4 +21,16 @@ export const PlannerResponse = t.Object({
     }),
   ),
   projectIds: t.Array(t.Number()),
+  projects: t.Array(
+    t.Object({
+      id: t.Number(),
+      ref: t.String(),
+      name: t.String(),
+      canRead: t.Boolean(),
+      canCreate: t.Boolean(),
+    }),
+  ),
+  assignees: t.Array(
+    t.Object({ id: t.String(), name: t.String(), projectIds: t.Array(t.Number()) }),
+  ),
 });

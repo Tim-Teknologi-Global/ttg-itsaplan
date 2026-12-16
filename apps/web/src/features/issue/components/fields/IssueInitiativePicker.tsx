@@ -16,7 +16,7 @@ export default function IssueInitiativePicker({
   onPick,
   onClose,
 }: {
-  project: ProjectDetail;
+  project: Pick<ProjectDetail, 'project'>;
   value: number | null | undefined;
   onPick: (initiative: PickedInitiative | null) => void;
   onClose: () => void;

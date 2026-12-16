@@ -12,11 +12,12 @@ import {
   TimesheetResponse,
   timesheetQuery,
   exportQuery,
+  plannerExportQuery,
 } from './model';
 import { listAuthors, listTimesheet } from './service';
 import { exportTimesheet } from './export';
 import { plannerQuery, PlannerResponse } from './planner-model';
-import { plannerIssues } from './planner';
+import { plannerIssues, plannerExport } from './planner';
 
 export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Reports'] } })
   .use(authContext)
@@ -44,6 +45,31 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
       reportAccess: true,
       response: { 200: PlannerResponse, ...commonErrors },
       detail: { summary: 'Get workspace Planner issues' },
+    },
+  )
+  .get(
+    '/workspaces/:workspaceId/reports/planner/export',
+    async ({ params, query, request, set, user, selfUserId }) => {
+      const workbook = await plannerExport(
+        params.workspaceId,
+        requireUser(user).id,
+        request.headers,
+        query,
+        selfUserId,
+      );
+      set.headers['content-type'] =
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      set.headers['content-disposition'] =
+        `attachment; filename="planner-${query.from}-${query.to}.xlsx"`;
+      set.headers['cache-control'] = 'private, no-store';
+      return workbook;
+    },
+    {
+      params: reportParams,
+      query: plannerExportQuery,
+      reportAccess: true,
+      response: { 200: t.Any(), ...commonErrors },
+      detail: { summary: 'Export workspace Planner as Excel' },
     },
   )
   .get(

@@ -9,6 +9,13 @@ export const timesheetQuery = t.Object({
   ...pageQueryFields,
 });
 export const authorQuery = t.Object({ from: t.String(), to: t.String() });
+export const plannerExportQuery = t.Object({
+  from: t.String(),
+  to: t.String(),
+  projectId: t.Optional(t.Numeric()),
+  assignee: t.Optional(t.String()),
+  q: t.Optional(t.String()),
+});
 export const exportQuery = t.Object({
   from: t.String(),
   to: t.String(),
