@@ -57,7 +57,7 @@ export default function SettingsExtraSectionPage({
     if (!project || loading || moved) return null;
     notFound();
   }
-  if (!can(section.resource, section.viewAction ?? 'read')) {
+  if (section.slug !== 'reports' && !can(section.resource, section.viewAction ?? 'read')) {
     const text = sectionText(section.slug);
     return (
       <SectionPageView title={text.label} description={text.description}>

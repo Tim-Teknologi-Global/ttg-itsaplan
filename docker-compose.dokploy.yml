@@ -1,0 +1,136 @@
+# External Postgres and RustFS must be reachable from dokploy-network.
+# Route API domain to api:3000 and app domain to web:3001 in Dokploy.
+services:
+  minio-init:
+    image: rustfs/rustfs:1.0.0
+    restart: 'no'
+    environment:
+      S3_ENDPOINT: ${S3_ENDPOINT:?Set the external RustFS S3 endpoint}
+      S3_BUCKET: ${S3_BUCKET:-planner-attachments}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set the RustFS access key}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set the RustFS secret key}
+      S3_REGION: ${S3_REGION:-us-east-1}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        curl -fsS --retry 12 --retry-connrefused --retry-delay 5 --max-time 30 \
+          -X PUT --aws-sigv4 "aws:amz:$$S3_REGION:s3" \
+          --user "$$S3_ACCESS_KEY_ID:$$S3_SECRET_ACCESS_KEY" \
+          "$${S3_ENDPOINT%/}/$$S3_BUCKET"
+        echo "bucket ready: $$S3_BUCKET"
+
+  migrate:
+    image: ghcr.io/tim-teknologi-global/ttg-itsaplan-api:${VERSION:-1.15.1-ttg.1}
+    restart: 'no'
+    command: ['bun', 'run', 'packages/db/src/migrate.ts']
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the external Postgres connection URL}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      SKIP_PRE_MIGRATION_BACKUP: ${SKIP_PRE_MIGRATION_BACKUP:-}
+    volumes:
+      - db-backups:/backups
+
+  api:
+    image: ghcr.io/tim-teknologi-global/ttg-itsaplan-api:${VERSION:-1.15.1-ttg.1}
+    restart: unless-stopped
+    command: ['bun', 'run', 'apps/api/src/index.ts']
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      API_PORT: 3000
+      DATABASE_URL: ${DATABASE_URL:?Set the external Postgres connection URL}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set a persistent auth secret}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set a persistent encryption key}
+      API_URL: ${API_URL:?Set the public API origin}
+      APP_URL: ${APP_URL:?Set the public web origin}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      GIT_WEBHOOK_BASE_URL: ${GIT_WEBHOOK_BASE_URL:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:?Set the external RustFS S3 endpoint}
+      S3_BUCKET: ${S3_BUCKET:-planner-attachments}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set the RustFS access key}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set the RustFS secret key}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
+      SSRF_ALLOWED_HOSTS: ${SSRF_ALLOWED_HOSTS:-}
+      WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
+      WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3000/']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  worker:
+    image: ghcr.io/tim-teknologi-global/ttg-itsaplan-worker:${VERSION:-1.15.1-ttg.1}
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?Set the external Postgres connection URL}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set a persistent encryption key}
+      TELEMETRY_DISABLED: ${TELEMETRY_DISABLED:-}
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      TELEMETRY_DEBUG: ${TELEMETRY_DEBUG:-}
+      SSRF_ALLOWED_HOSTS: ${SSRF_ALLOWED_HOSTS:-}
+      WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
+      WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
+      WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:?Set the external RustFS S3 endpoint}
+      S3_BUCKET: ${S3_BUCKET:-planner-attachments}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Set the RustFS access key}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Set the RustFS secret key}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
+
+  # Telegram long polling requires exactly one bot replica.
+  bot:
+    image: ghcr.io/tim-teknologi-global/ttg-itsaplan-bot:${VERSION:-1.15.1-ttg.1}
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?Set the external Postgres connection URL}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set a persistent encryption key}
+
+  web:
+    image: ghcr.io/tim-teknologi-global/ttg-itsaplan-web:${VERSION:-1.15.1-ttg.1}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOSTNAME: 0.0.0.0
+      API_URL: ${API_URL:?Set the public API origin}
+      PRIVACY_URL: ${PRIVACY_URL:-}
+      TERMS_URL: ${TERMS_URL:-}
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3001/login']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  db-backups:
+
+networks:
+  default:
+    external: true
+    name: dokploy-network

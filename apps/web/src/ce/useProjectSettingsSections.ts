@@ -28,11 +28,7 @@ export default function useProjectSettingsSections(
     group: 'ai-team',
     Component: SettingsWorkflowsPreview,
   });
-  if (
-    workspace &&
-    !workspace.locked &&
-    (workspace.role === 'owner' || workspace.role === 'admin')
-  ) {
+  if (workspace && !workspace.locked) {
     sections.splice(sections.findIndex((section) => section.slug === 'dashboards') + 1, 0, {
       slug: 'reports',
       icon: FileBarChart,

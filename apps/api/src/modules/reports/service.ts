@@ -4,6 +4,7 @@ import { HttpError } from '#shared/lib';
 import { isMcpRequest, boundProjectIds } from '#shared/mcp-request';
 import { paginate } from '#shared/pagination';
 import { projectRefSql } from '#modules/teams/ref';
+import { listProjects } from '#modules/projects/service';
 
 type TimesheetItem = {
   userId: string;
@@ -31,28 +32,40 @@ function validateRange(from: string, to: string) {
   if (!valid(from) || !valid(to) || from > to) throw new HttpError(400, 'Invalid date range');
 }
 
-async function scopedProjects(workspaceId: number, headers: Headers) {
+async function scopedProjects(workspaceId: number, headers: Headers, selfUserId?: string) {
+  const bound = boundProjectIds(headers);
+  if (selfUserId) {
+    const projects = await listProjects(selfUserId, {
+      workspaceId,
+      mcpOnly: isMcpRequest(headers),
+      ids: bound ?? undefined,
+      withPermissions: true,
+    });
+    return projects.filter(({ permissions }) => permissions?.work_items.read).map(({ id }) => id);
+  }
   const conditions = [eq(team.workspaceId, workspaceId)];
   if (isMcpRequest(headers))
     conditions.push(eq(team.mcpEnabled, true), eq(project.mcpEnabled, true));
-  const bound = boundProjectIds(headers);
   if (bound) conditions.push(inArray(project.id, bound));
-  return db
+  const projects = await db
     .select({ id: project.id })
     .from(project)
     .innerJoin(team, eq(team.id, project.teamId))
     .where(and(...conditions));
+  return projects.map(({ id }) => id);
 }
 
 export async function listTimesheet(
   workspaceId: number,
   headers: Headers,
   query: { from: string; to: string; userId?: string; page?: number; pageSize?: number },
+  selfUserId?: string,
 ) {
   validateRange(query.from, query.to);
-  const ids = (await scopedProjects(workspaceId, headers)).map(({ id }) => id);
+  const ids = await scopedProjects(workspaceId, headers, selfUserId);
   const predicates = [gte(issueWorklog.spentOn, query.from), lte(issueWorklog.spentOn, query.to)];
-  if (query.userId) predicates.push(eq(issueWorklog.userId, query.userId));
+  const userId = selfUserId ?? query.userId;
+  if (userId) predicates.push(eq(issueWorklog.userId, userId));
   predicates.push(ids.length ? inArray(issue.projectId, ids) : sql`false`);
   const base = and(...predicates);
   const groupByIssue = db
@@ -229,10 +242,10 @@ export async function listAuthors(
   workspaceId: number,
   headers: Headers,
   range: { from: string; to: string },
+  selfUserId?: string,
 ) {
   validateRange(range.from, range.to);
-  const projects = await scopedProjects(workspaceId, headers);
-  const ids = projects.map(({ id }) => id);
+  const ids = await scopedProjects(workspaceId, headers, selfUserId);
   if (!ids.length) return [];
   return db
     .selectDistinct({ userId: user.id, userName: user.name })
@@ -245,6 +258,7 @@ export async function listAuthors(
         inArray(issue.projectId, ids),
         gte(issueWorklog.spentOn, range.from),
         lte(issueWorklog.spentOn, range.to),
+        selfUserId ? eq(issueWorklog.userId, selfUserId) : undefined,
       ),
     )
     .orderBy(asc(user.name), asc(user.id));

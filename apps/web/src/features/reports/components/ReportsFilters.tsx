@@ -25,7 +25,7 @@ export default function ReportsFilters({
   setFrom: (value: string) => void;
   setTo: (value: string) => void;
   setUserId: (value: string) => void;
-  authors: { userId: string; userName: string }[];
+  authors?: { userId: string; userName: string }[];
 }) {
   const t = useTranslations('reports');
   return (
@@ -38,25 +38,27 @@ export default function ReportsFilters({
         {t('to')}
         <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
       </label>
-      <label className="grid gap-1 text-sm">
-        {t('author')}
-        <Select
-          value={userId || 'all'}
-          onValueChange={(value) => setUserId(value === 'all' ? '' : value)}
-        >
-          <SelectTrigger className="min-w-48">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('everyone')}</SelectItem>
-            {authors.map((author) => (
-              <SelectItem key={author.userId} value={author.userId}>
-                {author.userName}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </label>
+      {authors && (
+        <label className="grid gap-1 text-sm">
+          {t('author')}
+          <Select
+            value={userId || 'all'}
+            onValueChange={(value) => setUserId(value === 'all' ? '' : value)}
+          >
+            <SelectTrigger className="min-w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t('everyone')}</SelectItem>
+              {authors.map((author) => (
+                <SelectItem key={author.userId} value={author.userId}>
+                  {author.userName}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+      )}
     </div>
   );
 }

@@ -82,7 +82,7 @@ export function useNavigationCommands(projectKey: string | null): CommandSection
     add('nav.inbox', t('inbox'), <Inbox />, inboxPath(ws, key), 'notifications unread');
     const addWork = (anchor: WorkAnchor) => {
       for (const s of workSectionsAfter(workSections, anchor)) {
-        if (can(s.resource, s.viewAction ?? 'read'))
+        if (s.slug === 'reports' || can(s.resource, s.viewAction ?? 'read'))
           add(
             `nav.work.${s.slug}`,
             sectionText(s.slug).label,

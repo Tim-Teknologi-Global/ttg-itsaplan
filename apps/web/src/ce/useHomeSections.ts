@@ -2,7 +2,7 @@
 
 import { FileBarChart, Workflow } from 'lucide-react';
 import { useCurrentWorkspace } from '@/hooks/useCurrentWorkspace';
-import ReportsHomePage from '@/features/reports/ReportsHomePage';
+import ReportsPage from '@/features/reports/ReportsPage';
 import { useTranslations } from 'next-intl';
 import type { HomeMenu, HomeSections } from '@/utils/homeSections';
 import SettingsWorkflowsPreview from '@/features/settings/components/workflows/SettingsWorkflowsPreview';
@@ -25,12 +25,12 @@ export default function useHomeSections(core: HomeMenu): HomeSections {
     },
     ...core.sections.slice(at),
   ];
-  if (workspace && !workspace.locked && (workspace.role === 'owner' || workspace.role === 'admin'))
+  if (workspace && !workspace.locked)
     sections.push({
       slug: 'reports',
       label: t('reports.label'),
       icon: FileBarChart,
-      Component: ReportsHomePage,
+      Component: ReportsPage,
     });
   return { ...core, sections, pending: false };
 }

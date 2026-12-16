@@ -20,8 +20,8 @@ export const qk = {
   issueAgentRunTrace: (issueId: number, runId: number, traceId?: string) =>
     ['issueAgentRuns', issueId, 'trace', runId, traceId ?? null] as const,
   internalRunTrace: (runId: number) => ['internalRunTrace', runId] as const,
-  reportsTimesheet: (workspaceId: number, query: unknown) =>
-    ['reports', workspaceId, query] as const,
+  reportsTimesheet: (workspaceId: number, query: unknown, canViewAll: boolean) =>
+    ['reports', workspaceId, query, canViewAll] as const,
   reportsAuthors: (workspaceId: number, from: string, to: string) =>
     ['reports', workspaceId, 'authors', from, to] as const,
   projects: ['projects'] as const,

@@ -10,12 +10,13 @@ export function useTimesheetRefresh(
   projectIds: number[],
   workspaceId: number,
   query: TimesheetQuery,
+  canViewAll: boolean,
   enabled: boolean,
 ) {
   const subscribe = useSyncSubscribe();
   const watchers = useRef<ScopeWatcher[]>([]);
   const targets = [
-    qk.reportsTimesheet(workspaceId, query),
+    qk.reportsTimesheet(workspaceId, query, canViewAll),
     qk.reportsAuthors(workspaceId, query.from, query.to),
   ];
   const scopeIds = projectIds.join(',');

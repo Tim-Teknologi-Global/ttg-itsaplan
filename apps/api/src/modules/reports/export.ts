@@ -8,11 +8,17 @@ export async function exportTimesheet(
   workspaceId: number,
   headers: Headers,
   query: { from: string; to: string; userId?: string },
+  selfUserId?: string,
 ) {
   const items: Report['items'] = [];
   let report: Report | undefined;
   for (let page = 1; ; page++) {
-    const result = await listTimesheet(workspaceId, headers, { ...query, page, pageSize: 100 });
+    const result = await listTimesheet(
+      workspaceId,
+      headers,
+      { ...query, page, pageSize: 100 },
+      selfUserId,
+    );
     const dayCount = (Date.parse(query.to) - Date.parse(query.from)) / 86400000 + 1;
     if (dayCount > 16381) throw new HttpError(400, 'Date range exceeds Excel column limit');
     if (result.total + result.authors.length * 3 + 2 > 1048576)

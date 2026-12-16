@@ -20,18 +20,29 @@ export default function ReportsPage() {
   const t = useTranslations('reports');
   const paging = usePaging(25);
   const filters = useReportFilters(paging.reset);
-  const canView =
-    !!workspace && !workspace.locked && (workspace.role === 'owner' || workspace.role === 'admin');
+  const canView = !!workspace && !workspace.locked;
+  const canViewAll = workspace?.role === 'owner' || workspace?.role === 'admin';
   const from = filters.from || '';
   const to = filters.to || '';
   const rangeValid = !!from && !!to && validReportRange(from, to);
-  const userId = filters.userId || undefined;
+  const userId = canViewAll ? filters.userId || undefined : undefined;
   const params = { from, to, userId, ...paging.params };
-  const query = useTimesheetQuery(workspace?.id ?? 0, params, canView && rangeValid);
-  const authors = useTimesheetAuthorsQuery(workspace?.id ?? 0, from, to, canView && rangeValid);
+  const query = useTimesheetQuery(workspace?.id ?? 0, params, canViewAll, canView && rangeValid);
+  const authors = useTimesheetAuthorsQuery(
+    workspace?.id ?? 0,
+    from,
+    to,
+    canView && canViewAll && rangeValid,
+  );
   const days = useMemo(() => (rangeValid ? reportDays(from, to) : []), [from, to, rangeValid]);
   useDocumentTitle(t('title'));
-  useTimesheetRefresh(query.data?.projectIds ?? [], workspace?.id ?? 0, params, canView);
+  useTimesheetRefresh(
+    query.data?.projectIds ?? [],
+    workspace?.id ?? 0,
+    params,
+    canViewAll,
+    canView,
+  );
   if (!workspace || !canView)
     return (
       <p className="p-6" role={workspace ? 'alert' : undefined}>
@@ -55,7 +66,7 @@ export default function ReportsPage() {
           disabled={!rangeValid || query.isLoading || !query.data?.total}
         />
       </header>
-      <ReportsFilters {...filters} authors={authors.data ?? []} />
+      <ReportsFilters {...filters} authors={canViewAll ? (authors.data ?? []) : undefined} />
       {!rangeValid ? (
         <p role="alert" className="text-destructive">
           {t('invalidRange')}

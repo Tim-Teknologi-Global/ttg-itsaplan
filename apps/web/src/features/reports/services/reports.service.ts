@@ -6,9 +6,14 @@ import {
 } from '@/lib/api/endpoints/reports';
 import { qk } from '@/services/queryKeys';
 
-export const useTimesheetQuery = (workspaceId: number, query: TimesheetQuery, enabled = true) =>
+export const useTimesheetQuery = (
+  workspaceId: number,
+  query: TimesheetQuery,
+  canViewAll: boolean,
+  enabled: boolean,
+) =>
   useQuery({
-    queryKey: qk.reportsTimesheet(workspaceId, query),
+    queryKey: qk.reportsTimesheet(workspaceId, query, canViewAll),
     queryFn: () => getTimesheet(workspaceId, query),
     enabled: enabled && workspaceId > 0,
     retry: false,

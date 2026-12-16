@@ -58,7 +58,9 @@ export default function SidebarWorkNav({
   const { can } = usePermissions();
   const features = useProjectFeatures();
   const sectionText = useSettingsSectionText();
-  const workSections = useWorkSections().filter((s) => can(s.resource, s.viewAction ?? 'read'));
+  const workSections = useWorkSections().filter(
+    (s) => s.slug === 'reports' || can(s.resource, s.viewAction ?? 'read'),
+  );
   const disabled = !projectKey;
   const { data: inboxUnread } = useInboxUnread(
     projectId == null ? null : { projectIds: [projectId] },

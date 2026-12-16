@@ -124,7 +124,7 @@ describe('workspace timesheet', () => {
     );
     await workbook.xlsx.load(await binary.arrayBuffer());
     const sheet = workbook.getWorksheet('Timesheet')!;
-    expect(sheet.getRow(2).values).toContain(owner.userId);
+    expect(sheet.getRow(2).getCell(2).value).toBe('Owner');
     expect(sheet.getRow(4).getCell(1).value).toMatch(new RegExp(`\\.MKT-${issue.sequenceNumber}$`));
     expect(sheet.getRow(4).getCell(2).value).toBe('=formula');
     expect(sheet.getRow(4).getCell(3).value).toBe(1.5);
@@ -257,13 +257,57 @@ describe('workspace timesheet', () => {
     ]);
   });
 
-  it('requires workspace management and rejects an unknown workspace', async () => {
+  it('scopes member reports, author lists, and exports to their own worklogs', async () => {
+    const { owner, api, project, columnId, workspaceId } = await setup();
+    const member = await joinProject(api, 'MKT', { name: 'Member' });
+    const issue = (await project.issues.post({ title: 'Shared issue', columnId })).data!;
+    const from = date(0);
+    await log(api, issue.id, 90, from);
+    await log(member.api, issue.id, 30, from);
+
+    const query = { from, to: from, userId: owner.userId };
+    const { data } = await timesheet(member.api, workspaceId, query);
+    expect(data).toMatchObject({
+      total: 1,
+      items: [{ userId: member.userId, totalMinutes: 30 }],
+      authors: [{ userId: member.userId, totalMinutes: 30 }],
+      days: { [from]: 30 },
+      totalMinutes: 30,
+    });
+    expect((await authors(member.api, workspaceId, from, from)).data).toEqual([
+      { userId: member.userId, userName: 'Member' },
+    ]);
+    const binary = await app.handle(
+      new Request(
+        `http://localhost/workspaces/${workspaceId}/reports/timesheet/export?${new URLSearchParams(query)}`,
+        {
+          headers: { cookie: member.cookie },
+        },
+      ),
+    );
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await binary.arrayBuffer());
+    const sheet = workbook.getWorksheet('Timesheet')!;
+    expect(sheet.getRow(2).getCell(2).value).toBe('Member');
+    expect(sheet.getRow(6).getCell(3).value).toBe(0.5);
+
+    expect(
+      (await api.workspaces({ workspaceId }).managers.post({ userId: member.userId })).status,
+    ).toBe(201);
+    expect((await timesheet(member.api, workspaceId, { from, to: from })).data?.totalMinutes).toBe(
+      120,
+    );
+    expect((await timesheet(member.api, workspaceId, query)).data?.totalMinutes).toBe(90);
+  });
+
+  it('rejects non-members and unknown workspaces', async () => {
     const { api, workspaceId } = await setup();
     const outsider = authedApi((await signUpTestUser({ team: false })).cookie);
     const from = date(0),
       to = date(0);
     expect((await timesheet(outsider, workspaceId, { from, to })).status).toBe(404);
     expect((await authors(outsider, workspaceId, from, to)).status).toBe(404);
+    expect((await exportTimesheet(outsider, workspaceId, from, to)).status).toBe(404);
     expect((await timesheet(api, 999999, { from, to })).status).toBe(404);
   });
 });

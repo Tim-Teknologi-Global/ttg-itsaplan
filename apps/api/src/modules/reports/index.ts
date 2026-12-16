@@ -1,6 +1,9 @@
 import { Elysia, t } from 'elysia';
 import { authContext } from '#shared/auth-context';
-import { guards } from '#shared/guards';
+import { requireUser } from '#shared/access';
+import { HttpError } from '#shared/lib';
+import { assertWorkspaceOpen } from '#shared/workspace-locks';
+import { getWorkspaceRole, seesWorkspace } from '#modules/workspaces/service';
 import { commonErrors } from '#shared/responses';
 import {
   AuthorsResponse,
@@ -15,22 +18,41 @@ import { exportTimesheet } from './export';
 
 export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Reports'] } })
   .use(authContext)
-  .use(guards)
+  .macro({
+    reportAccess: {
+      async resolve({ params, user }) {
+        const current = requireUser(user);
+        const workspaceId = Number((params as { workspaceId: number }).workspaceId);
+        const role = await getWorkspaceRole(workspaceId, current.id);
+        const canViewAll = role === 'owner' || role === 'admin';
+        if (!canViewAll && !(await seesWorkspace(workspaceId, current.id)))
+          throw new HttpError(404, 'Workspace not found');
+        await assertWorkspaceOpen(workspaceId);
+        return { selfUserId: canViewAll ? undefined : current.id };
+      },
+    },
+  })
   .get(
     '/workspaces/:workspaceId/reports/timesheet',
-    ({ params, query, request }) => listTimesheet(params.workspaceId, request.headers, query),
+    ({ params, query, request, selfUserId }) =>
+      listTimesheet(params.workspaceId, request.headers, query, selfUserId),
     {
       params: reportParams,
       query: timesheetQuery,
-      workspaceManager: true,
+      reportAccess: true,
       response: { 200: TimesheetResponse, ...commonErrors },
       detail: { summary: 'Get workspace timesheet' },
     },
   )
   .get(
     '/workspaces/:workspaceId/reports/timesheet/export',
-    async ({ params, query, request, set }) => {
-      const workbook = await exportTimesheet(params.workspaceId, request.headers, query);
+    async ({ params, query, request, set, selfUserId }) => {
+      const workbook = await exportTimesheet(
+        params.workspaceId,
+        request.headers,
+        query,
+        selfUserId,
+      );
       set.headers['content-type'] =
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
       set.headers['content-disposition'] =
@@ -40,18 +62,19 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
     {
       params: reportParams,
       query: exportQuery,
-      workspaceManager: true,
+      reportAccess: true,
       response: { 200: t.Any(), ...commonErrors },
       detail: { summary: 'Export workspace timesheet as Excel' },
     },
   )
   .get(
     '/workspaces/:workspaceId/reports/timesheet/authors',
-    ({ params, query, request }) => listAuthors(params.workspaceId, request.headers, query),
+    ({ params, query, request, selfUserId }) =>
+      listAuthors(params.workspaceId, request.headers, query, selfUserId),
     {
       params: reportParams,
       query: authorQuery,
-      workspaceManager: true,
+      reportAccess: true,
       response: { 200: AuthorsResponse, ...commonErrors },
       detail: { summary: 'List timesheet authors' },
     },
