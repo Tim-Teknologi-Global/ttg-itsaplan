@@ -29,12 +29,12 @@ export default function useProjectSettingsSections(
     Component: SettingsWorkflowsPreview,
   });
   if (workspace && !workspace.locked) {
-    sections.splice(sections.findIndex((section) => section.slug === 'dashboards') + 1, 0, {
+    sections.unshift({
       slug: 'reports',
       icon: FileBarChart,
       resource: 'work_items',
       group: 'work',
-      after: 'dashboards',
+      after: 'inbox',
       Component: ReportsPage,
     });
   }

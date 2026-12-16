@@ -23,7 +23,7 @@ type AuthorTotal = {
   totalMinutes: number;
 };
 
-function validateRange(from: string, to: string) {
+export function validateRange(from: string, to: string) {
   const valid = (value: string) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
     const timestamp = Date.parse(`${value}T00:00:00Z`);
@@ -32,7 +32,7 @@ function validateRange(from: string, to: string) {
   if (!valid(from) || !valid(to) || from > to) throw new HttpError(400, 'Invalid date range');
 }
 
-async function scopedProjects(workspaceId: number, headers: Headers, selfUserId?: string) {
+export async function scopedProjects(workspaceId: number, headers: Headers, selfUserId?: string) {
   const bound = boundProjectIds(headers);
   if (selfUserId) {
     const projects = await listProjects(selfUserId, {

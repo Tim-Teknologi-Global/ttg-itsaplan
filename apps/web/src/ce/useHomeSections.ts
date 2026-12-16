@@ -26,7 +26,7 @@ export default function useHomeSections(core: HomeMenu): HomeSections {
     ...core.sections.slice(at),
   ];
   if (workspace && !workspace.locked)
-    sections.push({
+    sections.splice(sections.findIndex((section) => section.slug === 'inbox') + 1, 0, {
       slug: 'reports',
       label: t('reports.label'),
       icon: FileBarChart,

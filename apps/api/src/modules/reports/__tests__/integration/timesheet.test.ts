@@ -20,8 +20,8 @@ async function setup() {
   return { owner, api, project, columnId, workspaceId: owner.workspaceId! };
 }
 
-async function log(api: Api, issueId: number, minutes: number, spentOn: string) {
-  return api.issues({ issueId }).worklogs.post({ minutes, spentOn });
+async function log(api: Api, issueId: number, minutes: number, spentOn: string, note?: string) {
+  return api.issues({ issueId }).worklogs.post({ minutes, spentOn, note });
 }
 
 const timesheet = (
@@ -106,8 +106,9 @@ describe('workspace timesheet', () => {
   it('exports a readable workbook with numeric hours and safe string cells', async () => {
     const { owner, api, project, columnId, workspaceId } = await setup();
     const issue = (await project.issues.post({ title: '=formula', columnId })).data!;
-    await log(api, issue.id, 90, date(0));
     const from = date(0);
+    await log(api, issue.id, 90, from, '=1+1\nSecond line');
+    await log(api, issue.id, 19, from);
     const response = await exportTimesheet(api, workspaceId, from, from);
     expect(response.status).toBe(200);
     const raw = await response;
@@ -124,16 +125,24 @@ describe('workspace timesheet', () => {
     );
     await workbook.xlsx.load(await binary.arrayBuffer());
     const sheet = workbook.getWorksheet('Timesheet')!;
-    expect(sheet.getRow(2).getCell(2).value).toBe('Owner');
-    expect(sheet.getRow(4).getCell(1).value).toMatch(new RegExp(`\\.MKT-${issue.sequenceNumber}$`));
-    expect(sheet.getRow(4).getCell(2).value).toBe('=formula');
-    expect(sheet.getRow(4).getCell(3).value).toBe(1.5);
-    expect(sheet.getRow(4).getCell(4).value).toBe(1.5);
-    expect(sheet.getRow(5).values).toContain('Author total');
-    expect(sheet.getRow(5).getCell(3).value).toBe(1.5);
-    expect(sheet.getRow(5).getCell(4).value).toBe(1.5);
-    expect(sheet.getRow(6).getCell(1).value).toBe('Report total');
-    expect(sheet.getRow(6).getCell(3).value).toBe(1.5);
+    expect(sheet.getCell('A1').value).toBe('Detailed timesheets');
+    expect(sheet.getCell('A2').value).toMatch(/^Period: /);
+    expect(sheet.views[0]).toMatchObject({ state: 'frozen', ySplit: 3 });
+    expect(sheet.getCell('A3').fill).toMatchObject({ fgColor: { argb: 'FF52677A' } });
+    expect(sheet.getCell('F3').value).toBe('Comment');
+    expect(sheet.getCell('A4').value).toBe('Owner (2 entries)');
+    expect(sheet.getCell('D4').value).toBe(109 / 60);
+    expect(sheet.getCell('A5').value).toBe('Owner');
+    expect(sheet.getCell('B5').value).toBe('Marketing');
+    expect(sheet.getCell('C5').value).toBe(`[MKT-${issue.sequenceNumber}] =formula`);
+    expect(sheet.getCell('D5').value).toBe(1.5);
+    expect(sheet.getCell('E5').value).toEqual(new Date(`${from}T00:00:00Z`));
+    expect(sheet.getCell('F5').value).toBe('=1+1\nSecond line');
+    expect(sheet.getCell('F5').alignment.wrapText).toBe(true);
+    expect(sheet.getCell('F6').value).toBeNull();
+    expect(sheet.getCell('D6').value).toBe(19 / 60);
+    expect(sheet.getCell('A7').value).toBe('Total');
+    expect(sheet.getCell('D7').value).toBe(109 / 60);
     expect((await exportTimesheet(api, workspaceId, '2025-02-30', '2025-03-01')).status).toBe(400);
   });
 
@@ -288,8 +297,9 @@ describe('workspace timesheet', () => {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(await binary.arrayBuffer());
     const sheet = workbook.getWorksheet('Timesheet')!;
-    expect(sheet.getRow(2).getCell(2).value).toBe('Member');
-    expect(sheet.getRow(6).getCell(3).value).toBe(0.5);
+    expect(sheet.getCell('A5').value).toBe('Member');
+    expect(sheet.getCell('A6').value).toBe('Total');
+    expect(sheet.getCell('D6').value).toBe(0.5);
 
     expect(
       (await api.workspaces({ workspaceId }).managers.post({ userId: member.userId })).status,
