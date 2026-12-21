@@ -12,8 +12,14 @@ import {
   TimesheetResponse,
   timesheetQuery,
   exportQuery,
+  reportEntriesQuery,
+  ReportEntriesResponse,
+  ReportTimelineResponse,
+  ReportOptionsResponse,
+  reportTimelineQuery,
   plannerExportQuery,
 } from './model';
+import { reportEntries, reportOptions, reportTimeline } from './worklog-report';
 import { listAuthors, listTimesheet } from './service';
 import { exportTimesheet } from './export';
 import { plannerQuery, PlannerResponse } from './planner-model';
@@ -70,6 +76,42 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
       reportAccess: true,
       response: { 200: t.Any(), ...commonErrors },
       detail: { summary: 'Export workspace Planner as Excel' },
+    },
+  )
+  .get(
+    '/workspaces/:workspaceId/reports/timesheet/entries',
+    ({ params, query, request, selfUserId }) =>
+      reportEntries(params.workspaceId, request.headers, query, selfUserId),
+    {
+      params: reportParams,
+      query: reportEntriesQuery,
+      reportAccess: true,
+      response: { 200: ReportEntriesResponse, ...commonErrors },
+      detail: { summary: 'List filtered worklogs' },
+    },
+  )
+  .get(
+    '/workspaces/:workspaceId/reports/timesheet/options',
+    ({ params, query, request, selfUserId }) =>
+      reportOptions(params.workspaceId, request.headers, query, selfUserId),
+    {
+      params: reportParams,
+      query: exportQuery,
+      reportAccess: true,
+      response: { 200: ReportOptionsResponse, ...commonErrors },
+      detail: { summary: 'List timesheet filter options' },
+    },
+  )
+  .get(
+    '/workspaces/:workspaceId/reports/timesheet/timeline',
+    ({ params, query, request, selfUserId }) =>
+      reportTimeline(params.workspaceId, request.headers, query, selfUserId),
+    {
+      params: reportParams,
+      query: reportTimelineQuery,
+      reportAccess: true,
+      response: { 200: ReportTimelineResponse, ...commonErrors },
+      detail: { summary: 'Get grouped worklog timeline' },
     },
   )
   .get(

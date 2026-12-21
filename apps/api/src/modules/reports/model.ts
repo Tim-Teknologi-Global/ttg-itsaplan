@@ -16,10 +16,40 @@ export const plannerExportQuery = t.Object({
   assignee: t.Optional(t.String()),
   q: t.Optional(t.String()),
 });
-export const exportQuery = t.Object({
+const filterFields = {
   from: t.String(),
   to: t.String(),
   userId: t.Optional(t.String()),
+  userIds: t.Optional(t.String()),
+  teamIds: t.Optional(t.String()),
+  projectIds: t.Optional(t.String()),
+  initiativeIds: t.Optional(t.String()),
+  issueIds: t.Optional(t.String()),
+  weekdaysOnly: t.Optional(t.Literal('true')),
+};
+const grouping = t.Optional(t.String({ maxLength: 24 }));
+const bucket = t.Optional(t.Union([t.Literal('day'), t.Literal('week'), t.Literal('month')]));
+export const exportQuery = t.Object({ ...filterFields, grouping, bucket });
+export const reportTimelineQuery = t.Object({
+  ...filterFields,
+  ...pageQueryFields,
+  grouping,
+  bucket,
+});
+export const reportEntriesQuery = t.Object({
+  ...filterFields,
+  ...pageQueryFields,
+  grouping,
+  sort: t.Optional(
+    t.Union([
+      t.Literal('date'),
+      t.Literal('hours'),
+      t.Literal('user'),
+      t.Literal('project'),
+      t.Literal('issue'),
+    ]),
+  ),
+  direction: t.Optional(t.Union([t.Literal('asc'), t.Literal('desc')])),
 });
 const author = t.Object({ userId: t.String(), userName: t.String() });
 const daily = t.Record(t.String(), t.Number());
@@ -46,3 +76,58 @@ export const TimesheetResponse = t.Object({
   totalMinutes: t.Number(),
 });
 export const AuthorsResponse = t.Array(author);
+
+const reportOption = t.Object({ id: t.String(), label: t.String() });
+const groupPath = t.Array(
+  t.Object({
+    ...reportOption.properties,
+    projectRef: t.Optional(t.String()),
+    sequenceNumber: t.Optional(t.Number()),
+  }),
+);
+const reportGroup = t.Object({ groups: groupPath, totalMinutes: t.Number(), days: daily });
+const reportTotals = {
+  total: t.Number(),
+  page: t.Number(),
+  pageSize: t.Number(),
+  totalMinutes: t.Number(),
+  projectIds: t.Array(t.Number()),
+};
+export const ReportTimelineResponse = t.Object({
+  ...reportTotals,
+  items: t.Array(reportGroup),
+  groups: t.Array(reportGroup),
+  days: daily,
+});
+export const ReportOptionsResponse = t.Object({
+  users: t.Array(reportOption),
+  teams: t.Array(reportOption),
+  projects: t.Array(reportOption),
+  initiatives: t.Array(reportOption),
+  issues: t.Array(reportOption),
+});
+export const ReportEntriesResponse = t.Object({
+  ...reportTotals,
+  groups: t.Array(t.Object({ groups: groupPath, totalMinutes: t.Number(), count: t.Number() })),
+  items: t.Array(
+    t.Object({
+      id: t.Number(),
+      userId: t.String(),
+      userName: t.String(),
+      teamId: t.Number(),
+      teamName: t.String(),
+      projectId: t.Number(),
+      projectName: t.String(),
+      projectKey: t.String(),
+      initiativeId: t.Nullable(t.Number()),
+      initiativeName: t.Nullable(t.String()),
+      issueId: t.Number(),
+      projectRef: t.String(),
+      sequenceNumber: t.Number(),
+      title: t.String(),
+      spentOn: t.String(),
+      minutes: t.Number(),
+      note: t.Nullable(t.String()),
+    }),
+  ),
+});

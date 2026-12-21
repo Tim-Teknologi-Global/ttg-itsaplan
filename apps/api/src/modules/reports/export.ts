@@ -1,8 +1,6 @@
 import ExcelJS from 'exceljs';
-import { db, issue, issueWorklog, project, user } from '@repo/db';
-import { and, asc, eq, gte, inArray, lte } from 'drizzle-orm';
 import { HttpError } from '#shared/lib';
-import { scopedProjects, validateRange } from './service';
+import { exportEntries, reportTimeline, type WorklogFilters } from './worklog-report';
 
 const maxRows = 1_048_576;
 const periodDate = new Intl.DateTimeFormat('en-GB', {
@@ -16,41 +14,10 @@ const excelDate = (day: string) => new Date(`${day}T00:00:00Z`);
 export async function exportTimesheet(
   workspaceId: number,
   headers: Headers,
-  query: { from: string; to: string; userId?: string },
+  query: WorklogFilters & { grouping?: string; bucket?: 'day' | 'week' | 'month' },
   selfUserId?: string,
 ) {
-  validateRange(query.from, query.to);
-  const ids = await scopedProjects(workspaceId, headers, selfUserId);
-  const userId = selfUserId ?? query.userId;
-  const entries = ids.length
-    ? await db
-        .select({
-          userId: issueWorklog.userId,
-          userName: user.name,
-          projectName: project.name,
-          projectKey: project.key,
-          sequenceNumber: issue.sequenceNumber,
-          title: issue.title,
-          minutes: issueWorklog.minutes,
-          spentOn: issueWorklog.spentOn,
-          note: issueWorklog.note,
-        })
-        .from(issueWorklog)
-        .innerJoin(issue, eq(issue.id, issueWorklog.issueId))
-        .innerJoin(project, eq(project.id, issue.projectId))
-        .innerJoin(user, eq(user.id, issueWorklog.userId))
-        .where(
-          and(
-            inArray(issue.projectId, ids),
-            gte(issueWorklog.spentOn, query.from),
-            lte(issueWorklog.spentOn, query.to),
-            userId ? eq(issueWorklog.userId, userId) : undefined,
-          ),
-        )
-        .orderBy(asc(user.name), asc(user.id), asc(issueWorklog.spentOn), asc(issueWorklog.id))
-        // A nonempty export also needs at least one user subtotal row.
-        .limit(maxRows - 4)
-    : [];
+  const entries = await exportEntries(workspaceId, headers, query, maxRows - 4, selfUserId);
   const groups = new Map<string, typeof entries>();
   for (const entry of entries) {
     const group = groups.get(entry.userId);
@@ -124,5 +91,49 @@ export async function exportTimesheet(
   total.font = { bold: true };
   band(total, 'FFD5DEE7');
   for (let col = 1; col <= 6; col++) total.getCell(col).border = { top: { style: 'thin' } };
+  if (query.bucket) {
+    const timeline = await reportTimeline(workspaceId, headers, query, selfUserId, true);
+    const periods = Object.keys(timeline.days).sort();
+    if (periods.length + 2 > 16_384 || timeline.total + timeline.groups.length + 2 > maxRows)
+      throw new HttpError(400, 'Timeline exceeds Excel limits');
+    const grid = workbook.addWorksheet('Timeline', {
+      views: [{ state: 'frozen', xSplit: 2, ySplit: 1 }],
+    });
+    grid.columns = [{ width: 60 }, { width: 14 }, ...periods.map(() => ({ width: 14 }))];
+    const heading = grid.addRow(['Group', 'Total hours', ...periods.map(excelDate)]);
+    for (let index = 3; index <= periods.length + 2; index++)
+      heading.getCell(index).numFmt = 'yyyy-mm-dd';
+    band(heading, 'FF52677A');
+    heading.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    const add = (label: string, totalMinutes: number, days: Record<string, number>) => {
+      const row = grid.addRow([
+        label,
+        totalMinutes / 60,
+        ...periods.map((period) => (days[period] ?? 0) / 60),
+      ]);
+      row.eachCell((cell, index) => {
+        if (index > 1) cell.numFmt = '0.##';
+      });
+      return row;
+    };
+    const key = (groups: { id: string }[]) => JSON.stringify(groups.map(({ id }) => id));
+    const subtotals = new Map(timeline.groups.map((row) => [key(row.groups), row]));
+    const seen = new Set<string>();
+    const label = (groups: { label: string }[]) =>
+      groups.map(({ label }) => label || 'No initiative').join(' / ') || 'Summary';
+    for (const row of timeline.items) {
+      for (let depth = 1; depth < row.groups.length; depth++) {
+        const prefix = key(row.groups.slice(0, depth));
+        const subtotal = subtotals.get(prefix);
+        if (!subtotal || seen.has(prefix)) continue;
+        seen.add(prefix);
+        band(add(label(subtotal.groups), subtotal.totalMinutes, subtotal.days), 'FFE8EDF2');
+      }
+      add(label(row.groups), row.totalMinutes, row.days);
+    }
+    const total = add('Total', timeline.totalMinutes, timeline.days);
+    band(total, 'FFD5DEE7');
+    total.font = { bold: true };
+  }
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }

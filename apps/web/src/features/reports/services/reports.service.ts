@@ -1,34 +1,44 @@
 import { useQuery } from '@tanstack/react-query';
 import {
-  getTimesheet,
-  getTimesheetAuthors,
-  type TimesheetQuery,
+  getTimesheetEntries,
+  getTimesheetTimeline,
+  getTimesheetOptions,
+  type EntryQuery,
+  type TimelineQuery,
+  type ReportFilters,
 } from '@/lib/api/endpoints/reports';
-import { qk } from '@/services/queryKeys';
 
-export const useTimesheetQuery = (
+export function useWorklogReport(
   workspaceId: number,
-  query: TimesheetQuery,
   canViewAll: boolean,
+  mode: 'timeline' | 'detailed',
+  entries: EntryQuery,
+  timeline: TimelineQuery,
+  enabled: boolean,
+) {
+  const key = ['reports', workspaceId, 'worklogs', canViewAll] as const;
+  return {
+    entries: useQuery({
+      queryKey: [...key, 'entries', entries],
+      queryFn: () => getTimesheetEntries(workspaceId, entries),
+      enabled: enabled && mode === 'detailed',
+    }),
+    timeline: useQuery({
+      queryKey: [...key, 'timeline', timeline],
+      queryFn: () => getTimesheetTimeline(workspaceId, timeline),
+      enabled: enabled && mode === 'timeline',
+    }),
+  };
+}
+
+export const useWorklogOptions = (
+  workspaceId: number,
+  canViewAll: boolean,
+  filters: ReportFilters,
   enabled: boolean,
 ) =>
   useQuery({
-    queryKey: qk.reportsTimesheet(workspaceId, query, canViewAll),
-    queryFn: () => getTimesheet(workspaceId, query),
-    enabled: enabled && workspaceId > 0,
-    retry: false,
-    placeholderData: undefined,
-  });
-
-export const useTimesheetAuthorsQuery = (
-  workspaceId: number,
-  from: string,
-  to: string,
-  enabled = true,
-) =>
-  useQuery({
-    queryKey: qk.reportsAuthors(workspaceId, from, to),
-    queryFn: () => getTimesheetAuthors(workspaceId, from, to),
-    enabled: enabled && workspaceId > 0,
-    retry: false,
+    queryKey: ['reports', workspaceId, 'worklogs', canViewAll, 'options', filters],
+    queryFn: () => getTimesheetOptions(workspaceId, filters),
+    enabled,
   });

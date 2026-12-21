@@ -5,19 +5,15 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Download, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { downloadTimesheet } from '@/lib/api/endpoints/reports';
+import { downloadTimesheet, type ReportFilters } from '@/lib/api/endpoints/reports';
 
 export default function ReportsExportButton({
   workspaceId,
-  from,
-  to,
-  userId,
+  filters,
   disabled,
 }: {
   workspaceId: number;
-  from: string;
-  to: string;
-  userId?: string;
+  filters: ReportFilters & { grouping?: string; bucket?: 'day' | 'week' | 'month' };
   disabled: boolean;
 }) {
   const t = useTranslations('reports');
@@ -29,11 +25,11 @@ export default function ReportsExportButton({
     lock.current = true;
     setPending(true);
     try {
-      const blob = await downloadTimesheet(workspaceId, { from, to, userId });
+      const blob = await downloadTimesheet(workspaceId, filters);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `timesheet-${from}-${to}.xlsx`;
+      anchor.download = `timesheet-${filters.from}-${filters.to}.xlsx`;
       anchor.hidden = true;
       try {
         document.body.append(anchor);

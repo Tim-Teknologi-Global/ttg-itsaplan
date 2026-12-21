@@ -37,6 +37,63 @@ const authors = (api: Api, workspaceId: number, from: string, to: string) =>
 describe('workspace timesheet', () => {
   beforeEach(resetDb);
 
+  it('shares filters, full totals, and author access across report views and export', async () => {
+    const { owner, api, project, columnId, workspaceId } = await setup();
+    const member = await joinProject(api, 'MKT');
+    const issue = (await project.issues.post({ title: 'Report issue', columnId })).data!;
+    const from = date(-7);
+    const to = date(0);
+    await log(api, issue.id, 60, from, 'Owner note');
+    await log(member.api, issue.id, 30, to, 'Member note');
+    const report = api.workspaces({ workspaceId }).reports.timesheet;
+    const filters = { from, to, issueIds: String(issue.id) };
+    const entries = await report.entries.get({
+      query: { ...filters, pageSize: 1, grouping: 'issue' },
+    });
+    expect(entries.status).toBe(200);
+    expect(entries.data).toMatchObject({
+      total: 2,
+      totalMinutes: 90,
+      items: [{ note: 'Owner note' }],
+      groups: [{ count: 2, totalMinutes: 90 }],
+    });
+    const timeline = await report.timeline.get({
+      query: { ...filters, grouping: 'user,initiative,issue', bucket: 'week', pageSize: 1 },
+    });
+    expect(timeline.status).toBe(200);
+    expect(timeline.data).toMatchObject({ total: 2, totalMinutes: 90 });
+    expect(timeline.data!.items).toHaveLength(1);
+    expect(timeline.data!.items[0].groups[1].id).toBe('none');
+    const summary = await report.timeline.get({
+      query: { ...filters, grouping: '', bucket: 'month' },
+    });
+    expect(summary.data).toMatchObject({ total: 1, totalMinutes: 90 });
+    const restricted = member.api.workspaces({ workspaceId }).reports.timesheet;
+    const own = await restricted.entries.get({ query: { ...filters, userIds: owner.userId } });
+    expect(own.data).toMatchObject({
+      total: 1,
+      totalMinutes: 30,
+      items: [{ note: 'Member note' }],
+    });
+    expect((await restricted.options.get({ query: filters })).data).toMatchObject({
+      users: [],
+      issues: [{ id: String(issue.id) }],
+    });
+    const response = await app.handle(
+      new Request(
+        `http://localhost/workspaces/${workspaceId}/reports/timesheet/export?${new URLSearchParams({ ...filters, userIds: member.userId, bucket: 'week', grouping: 'user,issue' })}`,
+        { headers: { cookie: owner.cookie } },
+      ),
+    );
+    expect(response.status).toBe(200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await response.arrayBuffer());
+    expect(workbook.getWorksheet('Timesheet')!.getCell('D6').value).toBe(0.5);
+    const grid = workbook.getWorksheet('Timeline')!;
+    expect(grid.getCell('C1').value).toBeInstanceOf(Date);
+    expect(grid.getCell('B4').value).toBe(0.5);
+  });
+
   it('groups worklogs by issue and day and calculates author and workspace totals', async () => {
     const { owner, api, project, columnId, workspaceId } = await setup();
     const { userId: assigneeId } = await joinProject(api, 'MKT');

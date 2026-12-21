@@ -42,10 +42,7 @@ const params = (query: object) =>
   );
 export const getTimesheet = (workspaceId: number, query: TimesheetQuery) =>
   request<Timesheet>(`/workspaces/${workspaceId}/reports/timesheet?${params(query)}`);
-export async function downloadTimesheet(
-  workspaceId: number,
-  query: Pick<TimesheetQuery, 'from' | 'to' | 'userId'>,
-) {
+export async function downloadTimesheet(workspaceId: number, query: ReportFilters) {
   const search = params(query);
   const response = await fetch(
     `${API_URL}/workspaces/${workspaceId}/reports/timesheet/export?${search}`,
@@ -54,6 +51,71 @@ export async function downloadTimesheet(
   if (!response.ok) throw await apiFailure(response);
   return response.blob();
 }
+
+export type ReportFilters = Pick<TimesheetQuery, 'from' | 'to' | 'userId'> & {
+  userIds?: string;
+  teamIds?: string;
+  projectIds?: string;
+  initiativeIds?: string;
+  issueIds?: string;
+  weekdaysOnly?: 'true';
+};
+export type ReportOption = {
+  id: string;
+  label: string;
+  projectRef?: string;
+  sequenceNumber?: number;
+};
+export type ReportOptions = Record<
+  'users' | 'teams' | 'projects' | 'initiatives' | 'issues',
+  ReportOption[]
+>;
+export type ReportGroup = {
+  groups: ReportOption[];
+  totalMinutes: number;
+  days?: Record<string, number>;
+  count?: number;
+};
+export type ReportEntry = {
+  id: number;
+  userId: string;
+  userName: string;
+  teamId: number;
+  teamName: string;
+  projectId: number;
+  projectName: string;
+  initiativeId: number | null;
+  initiativeName: string | null;
+  issueId: number;
+  projectRef: string;
+  sequenceNumber: number;
+  title: string;
+  spentOn: string;
+  minutes: number;
+  note: string | null;
+};
+export type ReportWindow = ReportFilters & { page?: number; pageSize?: number; grouping?: string };
+export type EntrySort = 'date' | 'hours' | 'user' | 'project' | 'issue';
+export type EntryQuery = ReportWindow & { sort?: EntrySort; direction?: 'asc' | 'desc' };
+export type TimelineQuery = ReportWindow & { bucket?: 'day' | 'week' | 'month' };
+export type ReportPage<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalMinutes: number;
+  projectIds: number[];
+  groups: ReportGroup[];
+};
+export type TimelineReport = ReportPage<ReportGroup> & { days: Record<string, number> };
+export const getTimesheetEntries = (workspaceId: number, query: EntryQuery) =>
+  request<ReportPage<ReportEntry>>(
+    `/workspaces/${workspaceId}/reports/timesheet/entries?${params(query)}`,
+  );
+export const getTimesheetTimeline = (workspaceId: number, query: TimelineQuery) =>
+  request<TimelineReport>(`/workspaces/${workspaceId}/reports/timesheet/timeline?${params(query)}`);
+export const getTimesheetOptions = (workspaceId: number, query: ReportFilters) =>
+  request<ReportOptions>(`/workspaces/${workspaceId}/reports/timesheet/options?${params(query)}`);
 
 export interface PlannerIssue {
   id: number;
