@@ -1,0 +1,17 @@
+{
+  "name": "@repo/eve",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "26.x"
+  },
+  "scripts": {
+    "serve:dev": ": \"${WORKFLOW_POSTGRES_URL:?Set WORKFLOW_POSTGRES_URL to the dedicated Eve database}\" && : \"${EVE_LOCAL_TOKEN:?Set EVE_LOCAL_TOKEN}\" && eve build && eve start --host 127.0.0.1 --port 3200",
+    "db:migrate": ": \"${WORKFLOW_POSTGRES_URL:?Set WORKFLOW_POSTGRES_URL to the dedicated Eve database}\" && bootstrap"
+  },
+  "dependencies": {
+    "@workflow/world-postgres": "5.8.0",
+    "ai": "7.1.4",
+    "eve": "1.21.0"
+  }
+}

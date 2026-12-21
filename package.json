@@ -18,6 +18,8 @@
   "scripts": {
     "setup": "bun scripts/setup.ts",
     "dev": "turbo run dev",
+    "dev:eve": "bun --env-file=apps/eve/.env --filter='@repo/eve' run serve:dev",
+    "eve:migrate": "bun --env-file=apps/eve/.env --filter='@repo/eve' run db:migrate",
     "build": "turbo run build",
     "start": "turbo run start",
     "lint": "turbo run lint",

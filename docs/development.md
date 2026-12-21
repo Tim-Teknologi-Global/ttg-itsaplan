@@ -9,7 +9,7 @@ git clone https://github.com/croffasia/itsaplan.git
 cd itsaplan
 bun install
 bun run setup   # "Develop", or "Generate env" for just the .env files
-bun run dev     # api + web together, via Turborepo
+bun run dev     # api, web, worker and bot via Turborepo
 ```
 
 **Develop** writes the env files, generates the secrets, starts Postgres and RustFS, creates
@@ -20,6 +20,8 @@ offers to stop the **Try it** stack, which publishes the same ones.
 `bun run dev` runs the workspace in watch mode: web on <http://localhost:3001>, api on
 <http://localhost:3000>, RustFS console on <http://localhost:9001/rustfs/console/>. Only Postgres and RustFS
 run in Docker; the apps run on the host.
+
+Eve starts separately with `bun run dev:eve`. See [Eve local setup](../apps/eve/README.md).
 
 ## Environment
 
@@ -40,7 +42,7 @@ pnpm: the lockfile is `bun.lock`.
 
 | Command               | Purpose                                      |
 | --------------------- | -------------------------------------------- |
-| `bun run dev`         | all apps in watch mode                       |
+| `bun run dev`         | api, web, worker and bot in watch mode       |
 | `bun run typecheck`   | `tsc --noEmit` across the workspace          |
 | `bun run lint`        | ESLint                                       |
 | `bun run format`      | Prettier, writes                             |
