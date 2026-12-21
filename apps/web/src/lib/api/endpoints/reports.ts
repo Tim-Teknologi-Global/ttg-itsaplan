@@ -128,6 +128,12 @@ export interface PlannerIssue {
   assigneeId: string | null;
   assigneeName: string | null;
   status: string;
+  stateType: string;
+  stateColor: string;
+  typeColor: string | null;
+  typeName: string | null;
+  priority: string | null;
+  typeIcon: string | null;
   completed: boolean;
   startDate: string | null;
   dueDate: string | null;
@@ -138,15 +144,41 @@ export type PlannerProject = {
   ref: string;
   name: string;
   canRead: boolean;
+  canEdit: boolean;
   canCreate: boolean;
 };
+
+export type PlannerDiscoveryQuery = {
+  q?: string;
+  projectIds?: string;
+  assigneeIds?: string;
+  schedule?: 'scheduled' | 'unscheduled';
+  page?: number;
+  pageSize?: number;
+};
+export type PlannerDiscovery = {
+  items: PlannerIssue[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+export const getPlannerDiscovery = (workspaceId: number, query: PlannerDiscoveryQuery) =>
+  request<PlannerDiscovery>(
+    `/workspaces/${workspaceId}/reports/planner/discovery?${params(query)}`,
+  );
 
 export const getPlanner = (workspaceId: number, from: string, to: string) =>
   request<{
     items: PlannerIssue[];
     projectIds: number[];
     projects: PlannerProject[];
-    assignees: { id: string; name: string; projectIds: number[] }[];
+    assignees: {
+      id: string;
+      name: string;
+      image: string | null;
+      projectIds: number[];
+      assignableProjectIds: number[];
+    }[];
   }>(`/workspaces/${workspaceId}/reports/planner?${params({ from, to })}`);
 
 export async function downloadPlanner(
@@ -155,7 +187,9 @@ export async function downloadPlanner(
     from: string;
     to: string;
     projectId?: string;
+    projectIds?: string;
     assignee?: string;
+    assigneeIds?: string;
     q?: string;
   },
 ) {

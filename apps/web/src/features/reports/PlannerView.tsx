@@ -1,18 +1,28 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { getISOWeek } from 'date-fns';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { Download, Plus, RefreshCw } from 'lucide-react';
+import { Download, Plus, RefreshCw, PanelLeft, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { toast } from 'sonner';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSyncSubscribe } from '@/context/syncContext';
 import { useSession } from '@/lib/auth-client';
-import { downloadPlanner, getPlanner, type PlannerIssue } from '@/lib/api/endpoints/reports';
-import { issuePath } from '@/utils/paths';
+import {
+  downloadPlanner,
+  getPlanner,
+  getPlannerDiscovery,
+  type PlannerIssue,
+} from '@/lib/api/endpoints/reports';
+import { useUpdateIssue } from '@/services/issues.service';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { usePaging } from '@/hooks/usePaging';
+import ListPager from '@/components/common/ListPager';
 import { revScope } from '@/utils/revScopes';
+import Avatar from '@/components/common/Avatar';
+import ResizeGrip from '@/components/common/ResizeGrip';
+import { inlineSign } from '@/utils/inlineSign';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { localDateKey, validReportRange } from './utils/reportDates';
@@ -24,7 +34,11 @@ import {
   stackPlannerItems,
   type PlannerPreset,
 } from './utils/planner';
-import PlannerColor, { plannerColor } from './components/PlannerColor';
+import PlannerCard from './components/PlannerCard';
+import TimesheetPicker from './components/TimesheetPicker';
+import PlannerScheduleDialog from './components/PlannerScheduleDialog';
+import { usePlannerDrag } from './usePlannerDrag';
+import type { Schedule } from './utils/plannerSchedule';
 
 import PlannerCreate from './components/PlannerCreate';
 
@@ -60,7 +74,8 @@ export default function PlannerView({
       : presetRange(base, preset);
   const count = validReportRange(from, to) ? plannerDayCount(from, to) : 0;
   const valid = count > 0 && count <= maxDays;
-  const key = ['reports', workspaceId, 'planner', session?.user.id, canViewAll, from, to] as const;
+  const reportKey = ['reports', workspaceId, 'planner'] as const;
+  const key = [...reportKey, session?.user.id, canViewAll, from, to] as const;
   const query = useQuery({
     queryKey: key,
     queryFn: () => getPlanner(workspaceId, from, to),
@@ -81,6 +96,32 @@ export default function PlannerView({
   const [search, setSearch] = useState('');
   const [project, setProject] = useState('');
   const [assignee, setAssignee] = useState('');
+  const [sidebar, setSidebar] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(288);
+  const [schedule, setSchedule] = useState<'' | 'scheduled' | 'unscheduled'>('');
+  const [editing, setEditing] = useState<PlannerIssue>();
+  const [pending, setPending] = useState(false);
+  const saving = useRef(false);
+  const calendar = useRef<HTMLDivElement>(null);
+  const qc = useQueryClient();
+  const mutation = useUpdateIssue(null);
+  const paging = usePaging(25);
+  const term = useDebouncedValue(search.trim().slice(0, 200), 250);
+  const filters = {
+    projectIds: project || undefined,
+    assigneeIds: canViewAll ? assignee || undefined : undefined,
+  };
+  const discoveryFilters = {
+    ...filters,
+    ...paging.params,
+    schedule: schedule || undefined,
+    q: term || undefined,
+  };
+  const discovery = useQuery({
+    queryKey: [...reportKey, 'discovery', session?.user.id, canViewAll, discoveryFilters],
+    queryFn: () => getPlannerDiscovery(workspaceId, discoveryFilters),
+    enabled: active && sidebar && !!session,
+  });
   const [draft, setDraft] = useState<{ day: string; assigneeUserId?: string | null } | null>(null);
   const exportPending = useRef(false);
   const [exporting, setExporting] = useState(false);
@@ -112,9 +153,11 @@ export default function PlannerView({
     next.set('plannerTo', end);
     window.history.replaceState(null, '', `?${next}`);
   }
-  function navigate(direction: number) {
+  function navigate(direction: number, byPeriod = true) {
     if (!valid) return;
-    if (preset === 'custom')
+    if (!byPeriod && (preset === 'twoWeeks' || preset === 'threeWeeks')) {
+      setRange(preset, shiftPlannerDay(from, direction * 7));
+    } else if (preset === 'custom')
       setRange(
         preset,
         shiftPlannerDay(from, direction * count),
@@ -124,25 +167,78 @@ export default function PlannerView({
   }
   const all = query.data?.items ?? [];
   const choices = query.data?.projects ?? [];
-  const projects = new Map(
-    choices.filter((choice) => choice.canRead).map(({ id, name }) => [id, name]),
+  const projects = choices.filter((choice) => choice.canRead);
+  const selectedProjects = project ? project.split(',') : [];
+  const selectedAssignees = assignee ? assignee.split(',') : [];
+  const createProjects = choices.filter(
+    (choice) => choice.canCreate && (!project || selectedProjects.includes(String(choice.id))),
   );
-  const createProjects = choices.filter((choice) => choice.canCreate);
   const canCreate = createProjects.length > 0;
+  const assignees = query.data?.assignees ?? [];
+  const avatars = new Map(assignees.map(({ id, image }) => [id, image]));
+  function projectsForCreation(id?: string | null) {
+    if (!id) return createProjects;
+    const eligible = assignees.find((person) => person.id === id)?.assignableProjectIds ?? [];
+    return createProjects.filter((project) => eligible.includes(project.id));
+  }
   const people = new Map(
-    (query.data?.assignees ?? [])
-      .filter((person) => !project || person.projectIds.includes(Number(project)))
+    assignees
+      .filter(
+        (person) =>
+          !project || person.projectIds.some((id) => selectedProjects.includes(String(id))),
+      )
       .map(({ id, name }) => [id, name]),
   );
   if (canViewAll) people.set('', t('unassigned'));
   else if (session) people.set(session.user.id, session.user.name);
-  const term = search.trim().toLowerCase();
   const items = all.filter(
     (item) =>
-      (!project || String(item.projectId) === project) &&
-      (!canViewAll || !assignee || (item.assigneeId ?? '__unassigned') === assignee) &&
-      `${item.identifier} ${item.title}`.toLowerCase().includes(term),
+      (!project || selectedProjects.includes(String(item.projectId))) &&
+      (!canViewAll || !assignee || selectedAssignees.includes(item.assigneeId ?? '__unassigned')),
   );
+  function canEdit(item: PlannerIssue) {
+    return !!choices.find(({ id }) => id === item.projectId)?.canEdit;
+  }
+  function targetAllowed(item: PlannerIssue, target: string | null) {
+    if (target === item.assigneeId) return true;
+    if (!canViewAll) return target === session?.user.id;
+    return (
+      target === null ||
+      assignees.some(
+        (person) => person.id === target && person.assignableProjectIds.includes(item.projectId),
+      )
+    );
+  }
+  async function save(item: PlannerIssue, next: Schedule) {
+    if (saving.current || !canEdit(item) || !targetAllowed(item, next.assigneeUserId)) return;
+    const patch = {
+      ...(item.startDate !== next.startDate ? { startDate: next.startDate } : {}),
+      ...(item.dueDate !== next.dueDate ? { dueDate: next.dueDate } : {}),
+      ...(item.assigneeId !== next.assigneeUserId ? { assigneeUserId: next.assigneeUserId } : {}),
+    };
+    if (!Object.keys(patch).length) return;
+    saving.current = true;
+    setPending(true);
+    try {
+      await mutation.mutateAsync({ id: item.id, projectKey: item.projectRef, patch });
+      toast.success(t('scheduleSaved', { issue: item.identifier }));
+    } catch (error) {
+      toast.error(t('scheduleFailed'));
+      throw error;
+    } finally {
+      await qc.invalidateQueries({ queryKey: reportKey });
+      saving.current = false;
+      setPending(false);
+    }
+  }
+  const { begin, preview } = usePlannerDrag({
+    calendar,
+    targetAllowed,
+    onSave: (item, next) => {
+      void save(item, next).catch(() => {});
+    },
+  });
+  const dragTarget = typeof preview?.target === 'object' ? preview.target : undefined;
   const days = valid
     ? Array.from({ length: count }, (_, offset) => shiftPlannerDay(from, offset))
     : [];
@@ -167,61 +263,56 @@ export default function PlannerView({
     year: 'numeric',
     timeZone: 'UTC',
   });
-  const href = (item: PlannerIssue) =>
-    issuePath(workspaceSlug, item.projectRef, item.sequenceNumber);
   const buckets = new Map<number, PlannerIssue[]>();
-  const lanes = new Map<string, PlannerIssue[]>();
-  for (const id of people.keys()) {
-    if (!canViewAll || !assignee || (id || '__unassigned') === assignee) lanes.set(id, []);
-  }
-  const undated = [] as PlannerIssue[];
-  for (const item of items) {
-    if (unscheduled(item)) {
-      undated.push(item);
-      continue;
-    }
+  for (const item of discovery.data?.items ?? []) {
     if (!buckets.has(item.projectId)) buckets.set(item.projectId, []);
     buckets.get(item.projectId)!.push(item);
+  }
+  const lanes = new Map<string, PlannerIssue[]>();
+  for (const id of people.keys()) {
+    if (!canViewAll || !assignee || selectedAssignees.includes(id || '__unassigned'))
+      lanes.set(id, []);
+  }
+  for (const item of items) {
+    if (unscheduled(item)) continue;
     const id = item.assigneeId ?? '';
     if (!lanes.has(id)) lanes.set(id, []);
     people.set(id, item.assigneeName ?? people.get(id) ?? t('unassigned'));
     lanes.get(id)!.push(item);
   }
-  if (!lanes.size) lanes.set('', []);
   const selectClass = 'h-9 max-w-52 rounded-md border bg-background px-2 text-sm';
   return (
-    <section className="space-y-3">
+    <section className="space-y-3" aria-busy={pending}>
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label={t('project')}
-          className={selectClass}
-          value={project}
-          onChange={(e) => {
-            setProject(e.target.value);
-            setAssignee('');
-          }}
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={t('toggleSidebar')}
+          aria-expanded={sidebar}
+          onClick={() => setSidebar(!sidebar)}
         >
-          <option value="">{t('allProjects')}</option>
-          {[...projects].map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
+          <PanelLeft className="size-4" />
+        </Button>
+        <TimesheetPicker
+          label={t('project')}
+          value={project}
+          options={projects.map(({ id, name }) => ({ id: String(id), label: name }))}
+          onChange={(value) => {
+            setProject(value);
+            setAssignee('');
+            paging.reset();
+          }}
+        />
         {canViewAll && (
-          <select
-            aria-label={t('assignee')}
-            className={selectClass}
+          <TimesheetPicker
+            label={t('assignee')}
             value={assignee}
-            onChange={(e) => setAssignee(e.target.value)}
-          >
-            <option value="">{t('allAssignees')}</option>
-            {[...people].map(([id, name]) => (
-              <option key={id} value={id || '__unassigned'}>
-                {name}
-              </option>
-            ))}
-          </select>
+            options={[...people].map(([id, label]) => ({ id: id || '__unassigned', label }))}
+            onChange={(value) => {
+              setAssignee(value);
+              paging.reset();
+            }}
+          />
         )}
         <select
           aria-label={t('period')}
@@ -237,15 +328,37 @@ export default function PlannerView({
             </option>
           ))}
         </select>
-        <Button variant="outline" onClick={() => navigate(-1)} disabled={!valid}>
+        {(preset === 'twoWeeks' || preset === 'threeWeeks') && (
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={t('previousPeriod')}
+            onClick={() => navigate(-1)}
+            disabled={!valid}
+          >
+            <ChevronsLeft className="size-4 rtl:rotate-180" />
+          </Button>
+        )}
+        <Button variant="outline" onClick={() => navigate(-1, false)} disabled={!valid}>
           {t('previous')}
         </Button>
         <Button variant="outline" onClick={goToToday}>
           {t('today')}
         </Button>
-        <Button variant="outline" onClick={() => navigate(1)} disabled={!valid}>
+        <Button variant="outline" onClick={() => navigate(1, false)} disabled={!valid}>
           {t('next')}
         </Button>
+        {(preset === 'twoWeeks' || preset === 'threeWeeks') && (
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label={t('nextPeriod')}
+            onClick={() => navigate(1)}
+            disabled={!valid}
+          >
+            <ChevronsRight className="size-4 rtl:rotate-180" />
+          </Button>
+        )}
         <Input
           type="date"
           aria-label={t('from')}
@@ -263,12 +376,14 @@ export default function PlannerView({
           />
         )}
         <Button
-          onClick={() =>
-            setDraft({
-              day: today,
-              assigneeUserId: assignee === '__unassigned' ? null : assignee || undefined,
-            })
-          }
+          onClick={() => {
+            let assigneeUserId: string | null | undefined;
+            if (selectedAssignees.length === 1) {
+              if (assignee === '__unassigned') assigneeUserId = null;
+              else if (projectsForCreation(assignee).length) assigneeUserId = assignee;
+            }
+            setDraft({ day: today, assigneeUserId });
+          }}
           disabled={!canCreate}
         >
           <Plus className="size-4" /> {t('newTask')}
@@ -282,7 +397,7 @@ export default function PlannerView({
         </Button>
         <Button
           variant="outline"
-          onClick={() => void query.refetch()}
+          onClick={() => void qc.invalidateQueries({ queryKey: reportKey })}
           disabled={!valid || query.isFetching}
         >
           <RefreshCw className="size-4" /> {t('refresh')}
@@ -300,40 +415,94 @@ export default function PlannerView({
           </Button>
         </p>
       ) : (
-        <div className="grid min-w-0 gap-3 lg:grid-cols-[16rem_minmax(0,1fr)]">
-          <details open className="max-h-[65vh] overflow-auto rounded-md border p-2">
-            <summary className="cursor-pointer font-medium">
-              {t('issues', { count: items.length })}
-            </summary>
-            <Input
-              className="my-2"
-              aria-label={t('search')}
-              placeholder={t('search')}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {[...buckets].map(([id, group]) => (
-              <details key={id} className="mt-2" open>
-                <summary className="cursor-pointer text-sm font-medium">
-                  {projects.get(id)} ({group.length})
-                </summary>
-                {group.map((item) => issueLine(item))}
-              </details>
-            ))}
-            {!!undated.length && (
-              <details open className="mt-2">
-                <summary className="cursor-pointer text-sm font-medium">
-                  {t('unscheduled')} ({undated.length})
-                </summary>
-                {undated.map((item) => issueLine(item))}
-              </details>
-            )}
-          </details>
-          <div className="max-h-[65vh] overflow-auto rounded-md border">
+        <div
+          className={`grid min-w-0 gap-2 ${sidebar ? 'lg:grid-cols-[var(--planner-sidebar)_minmax(0,1fr)]' : ''}`}
+          style={{ '--planner-sidebar': `${sidebarWidth}px` } as CSSProperties}
+        >
+          {sidebar && (
+            <aside className="relative flex max-h-64 min-w-0 flex-col rounded-md border lg:max-h-[max(26rem,calc(100dvh-14rem))]">
+              <div className="space-y-2 border-b p-2">
+                <p className="text-sm font-semibold">
+                  {t('issues', { count: discovery.data?.total ?? 0 })}
+                </p>
+                <Input
+                  aria-label={t('search')}
+                  placeholder={t('search')}
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    paging.reset();
+                  }}
+                />
+                <select
+                  aria-label={t('scheduleFilter')}
+                  className={selectClass}
+                  value={schedule}
+                  onChange={(event) => {
+                    setSchedule(event.target.value as typeof schedule);
+                    paging.reset();
+                  }}
+                >
+                  <option value="">{t('allIssues')}</option>
+                  <option value="unscheduled">{t('unscheduled')}</option>
+                  <option value="scheduled">{t('scheduled')}</option>
+                </select>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto p-2">
+                {discovery.isError ? (
+                  <p role="alert" className="text-sm">
+                    {t('error')}{' '}
+                    <Button variant="outline" onClick={() => void discovery.refetch()}>
+                      {t('retry')}
+                    </Button>
+                  </p>
+                ) : discovery.isPending ? (
+                  <p className="text-sm">{t('loading')}</p>
+                ) : !discovery.data?.total ? (
+                  <p className="text-sm text-muted-foreground">{t('noIssues')}</p>
+                ) : (
+                  [...buckets].map(([id, group]) => (
+                    <details key={id} className="mb-2" open>
+                      <summary className="cursor-pointer text-sm font-medium">
+                        {group[0]?.projectName}
+                      </summary>
+                      {group.map((item) => (
+                        <div key={item.id} className="mt-1 h-10">
+                          {card(item, true)}
+                        </div>
+                      ))}
+                    </details>
+                  ))
+                )}
+              </div>
+              {!!discovery.data?.total && (
+                <div className="border-t px-2">
+                  <ListPager paging={paging} total={discovery.data.total} />
+                </div>
+              )}
+              <ResizeGrip
+                label={t('resizeSidebar')}
+                className="absolute inset-y-0 end-0 hidden lg:block"
+                onDrag={(delta) =>
+                  setSidebarWidth(
+                    Math.max(
+                      240,
+                      Math.min(440, sidebarWidth + delta * inlineSign(document.documentElement)),
+                    ),
+                  )
+                }
+                onReset={() => setSidebarWidth(288)}
+              />
+            </aside>
+          )}
+          <div
+            ref={calendar}
+            className="h-[max(26rem,calc(100dvh-14rem))] min-w-0 overflow-auto rounded-md border"
+          >
             <div
               className="grid min-w-full"
               style={{
-                gridTemplateColumns: `10rem repeat(${count}, minmax(5.5rem, 1fr))`,
+                gridTemplateColumns: `10rem repeat(${count}, minmax(6.25rem, 1fr))`,
                 width: 'max-content',
               }}
             >
@@ -357,6 +526,7 @@ export default function PlannerView({
               {days.map((day) => (
                 <div
                   key={day}
+                  data-planner-day={day}
                   className={`sticky top-7 z-20 border-e border-b p-2 text-xs ${day === today ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}
                   aria-current={day === today ? 'date' : undefined}
                 >
@@ -365,29 +535,43 @@ export default function PlannerView({
               ))}
               {[...lanes].map(([id, group]) => {
                 const rows = stackPlannerItems(group, from, to);
-                const height = rows.reduce((max, row) => Math.max(max, row.lane + 1), 2) + 1;
+                const height = rows.reduce((max, row) => Math.max(max, row.lane + 1), 1) + 1;
                 return (
                   <div
                     key={id}
+                    data-planner-lane={id}
                     className="col-span-full grid grid-cols-subgrid border-b"
-                    style={{ gridTemplateRows: `repeat(${height}, 2.375rem)` }}
+                    style={{ gridTemplateRows: `repeat(${height}, 2.75rem)` }}
                   >
                     <div
+                      data-planner-person
                       className="sticky start-0 z-10 truncate border-e bg-background p-2 text-sm font-medium"
                       style={{ gridColumn: 1, gridRow: `1 / span ${height}` }}
                     >
-                      {people.get(id)}
+                      <div className="flex items-center gap-2">
+                        {id && (
+                          <Avatar
+                            name={people.get(id) ?? ''}
+                            image={avatars.get(id)}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{people.get(id)}</span>
+                      </div>
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {t('issues', { count: rows.length })}
+                      </span>
                     </div>
                     {days.map((day, index) => (
                       <button
                         key={day}
                         type="button"
-                        disabled={!canCreate}
+                        disabled={!projectsForCreation(id).length}
                         aria-label={t('createOnDay', {
                           person: people.get(id) ?? t('unassigned'),
                           day: format.format(new Date(day)),
                         })}
-                        className={`group flex items-end justify-center border-e p-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary enabled:hover:bg-accent ${day === today ? 'bg-sky-100/70 dark:bg-sky-950/60' : [0, 6].includes(new Date(day).getUTCDay()) ? 'bg-muted/60' : ''}`}
+                        className={`group flex items-end justify-center border-e p-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary enabled:hover:bg-accent ${dragTarget?.day === day && dragTarget.assignee === (id || null) ? 'bg-primary/20 ring-1 ring-primary ring-inset' : day === today ? 'bg-sky-100/70 dark:bg-sky-950/60' : [0, 6].includes(new Date(day).getUTCDay()) ? 'bg-muted/60' : ''}`}
                         style={{ gridColumn: index + 2, gridRow: `1 / span ${height}` }}
                         onClick={() => setDraft({ day, assigneeUserId: id || null })}
                       >
@@ -397,29 +581,40 @@ export default function PlannerView({
                     {rows.map(({ item, start, end, lane }) => (
                       <div
                         key={item.id}
-                        className={`z-[1] m-0.5 flex min-w-0 items-center rounded px-1.5 text-xs text-slate-900 ${selected === item.id ? 'outline-2 outline-primary' : ''}`}
+                        className="z-[1] m-0.5 min-w-0"
                         style={{
                           gridColumn: `${plannerDayCount(from, start) + 1} / span ${plannerDayCount(start, end)}`,
                           gridRow: lane + 1,
-                          backgroundColor: plannerColor(overrides[item.id]),
                         }}
                       >
-                        <Link
-                          href={href(item)}
-                          title={`${item.identifier} ${item.title} · ${item.status} (${item.startDate ?? start} – ${item.dueDate ?? end})`}
-                          className={`line-clamp-2 min-w-0 flex-1 break-words hover:underline ${item.completed ? 'line-through' : ''}`}
-                        >
-                          {start !== (item.startDate ?? item.dueDate) ? '‹ ' : ''}
-                          {item.identifier} {item.title} · {item.status}
-                          {end !== (item.dueDate ?? item.startDate) ? ' ›' : ''}
-                        </Link>
-                        <PlannerColor
-                          color={overrides[item.id]}
-                          issue={item.identifier}
-                          onChange={(color) => saveColor(item.id, color)}
-                        />
+                        {card(
+                          item,
+                          false,
+                          start !== (item.startDate ?? item.dueDate),
+                          end !== (item.dueDate ?? item.startDate),
+                        )}
                       </div>
                     ))}
+                    {dragTarget?.assignee === (id || null) &&
+                      preview?.schedule?.startDate &&
+                      preview.schedule.dueDate &&
+                      (() => {
+                        const start =
+                          preview.schedule.startDate < from ? from : preview.schedule.startDate;
+                        const end = preview.schedule.dueDate > to ? to : preview.schedule.dueDate;
+                        return (
+                          start <= end && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none z-[2] m-0.5 rounded border-2 border-dashed border-primary bg-primary/15"
+                              style={{
+                                gridColumn: `${plannerDayCount(from, start) + 1} / span ${plannerDayCount(start, end)}`,
+                                gridRow: height,
+                              }}
+                            />
+                          )
+                        );
+                      })()}
                   </div>
                 );
               })}
@@ -427,10 +622,48 @@ export default function PlannerView({
           </div>
         </div>
       )}
-      {draft && canCreate && (
+      {preview && (
+        <div className="pointer-events-none fixed inset-x-3 bottom-3 z-40 mx-auto flex w-fit flex-wrap items-center gap-2 rounded-md border bg-popover p-2 text-sm shadow-md sm:start-4 sm:end-auto">
+          <span className="pointer-events-none" role="status">
+            {preview.schedule
+              ? `${preview.issue.identifier} · ${preview.schedule.assigneeUserId ? (people.get(preview.schedule.assigneeUserId) ?? preview.issue.assigneeName ?? '') : t('unassigned')}${preview.schedule.startDate ? ` · ${preview.schedule.startDate} → ${preview.schedule.dueDate}` : ''}`
+              : t('chooseDrop')}
+          </span>
+          {(preview.issue.startDate || preview.issue.dueDate || preview.issue.assigneeId) && (
+            <>
+              {(preview.issue.startDate || preview.issue.dueDate) && (
+                <span
+                  data-planner-zone="unschedule"
+                  className={`pointer-events-auto rounded-md border border-dashed p-2 ${preview.target === 'unschedule' ? 'border-primary bg-primary/15' : ''}`}
+                >
+                  {t('unschedule')}
+                </span>
+              )}
+              {canViewAll && (
+                <span
+                  data-planner-zone="clear"
+                  className={`pointer-events-auto rounded-md border border-dashed p-2 ${preview.target === 'clear' ? 'border-primary bg-primary/15' : ''}`}
+                >
+                  {t('clearSchedule')}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {editing && (
+        <PlannerScheduleDialog
+          item={editing}
+          people={assignees.filter((person) => targetAllowed(editing, person.id))}
+          canUnassign={canViewAll}
+          onClose={() => setEditing(undefined)}
+          onSave={(next) => save(editing, next)}
+        />
+      )}
+      {draft && projectsForCreation(draft.assigneeUserId).length > 0 && (
         <PlannerCreate
-          projects={createProjects}
-          projectId={project ? Number(project) : undefined}
+          projects={projectsForCreation(draft.assigneeUserId)}
+          projectId={selectedProjects.length === 1 ? Number(project) : undefined}
           defaults={{
             startDate: draft.day,
             dueDate: draft.day,
@@ -439,7 +672,7 @@ export default function PlannerView({
           onClose={() => setDraft(null)}
           onCreated={() => {
             setDraft(null);
-            void query.refetch();
+            void qc.invalidateQueries({ queryKey: reportKey });
           }}
         />
       )}
@@ -454,9 +687,7 @@ export default function PlannerView({
       const blob = await downloadPlanner(workspaceId, {
         from,
         to,
-        projectId: project || undefined,
-        assignee: canViewAll ? assignee || undefined : undefined,
-        q: term || undefined,
+        ...filters,
       });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -485,35 +716,27 @@ export default function PlannerView({
       preset === 'custom' && valid ? shiftPlannerDay(today, count - 1) : today,
     );
   }
-  function issueLine(item: PlannerIssue) {
+  function card(
+    item: PlannerIssue,
+    fromSidebar: boolean,
+    clippedStart?: boolean,
+    clippedEnd?: boolean,
+  ) {
+    const editable = canEdit(item) && !pending;
     return (
-      <div
-        key={item.id}
-        className="my-1 flex items-center gap-1 rounded px-1 text-xs text-slate-900"
-        style={{ backgroundColor: plannerColor(overrides[item.id]) }}
-      >
-        <button
-          type="button"
-          aria-label={t('highlight', { issue: item.identifier })}
-          aria-pressed={selected === item.id}
-          onClick={() => setSelected(item.id)}
-          className="shrink-0 font-semibold"
-        >
-          {item.identifier}
-        </button>
-        <Link
-          className={`min-w-0 flex-1 truncate hover:underline ${item.completed ? 'line-through' : ''}`}
-          href={href(item)}
-          title={item.title}
-        >
-          {item.title}
-        </Link>
-        <PlannerColor
-          color={overrides[item.id]}
-          issue={item.identifier}
-          onChange={(color) => saveColor(item.id, color)}
-        />
-      </div>
+      <PlannerCard
+        item={item}
+        workspaceSlug={workspaceSlug}
+        color={overrides[item.id]}
+        onColor={(color) => saveColor(item.id, color)}
+        clippedStart={clippedStart}
+        clippedEnd={clippedEnd}
+        selected={selected === item.id}
+        onSelect={() => setSelected(item.id)}
+        dragging={preview?.issue.id === item.id}
+        onEdit={editable ? () => setEditing(item) : undefined}
+        onPointer={editable ? (event, mode) => begin(event, item, mode, fromSidebar) : undefined}
+      />
     );
   }
 }

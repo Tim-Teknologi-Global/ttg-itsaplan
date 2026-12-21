@@ -9,11 +9,20 @@ export const timesheetQuery = t.Object({
   ...pageQueryFields,
 });
 export const authorQuery = t.Object({ from: t.String(), to: t.String() });
+export const plannerDiscoveryQuery = t.Object({
+  q: t.Optional(t.String({ maxLength: 200 })),
+  projectIds: t.Optional(t.String({ maxLength: 4000 })),
+  assigneeIds: t.Optional(t.String({ maxLength: 4000 })),
+  schedule: t.Optional(t.Union([t.Literal('scheduled'), t.Literal('unscheduled')])),
+  ...pageQueryFields,
+});
 export const plannerExportQuery = t.Object({
   from: t.String(),
   to: t.String(),
   projectId: t.Optional(t.Numeric()),
   assignee: t.Optional(t.String()),
+  projectIds: t.Optional(t.String({ maxLength: 4000 })),
+  assigneeIds: t.Optional(t.String({ maxLength: 4000 })),
   q: t.Optional(t.String()),
 });
 const filterFields = {

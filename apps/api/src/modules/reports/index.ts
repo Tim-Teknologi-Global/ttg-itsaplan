@@ -18,12 +18,13 @@ import {
   ReportOptionsResponse,
   reportTimelineQuery,
   plannerExportQuery,
+  plannerDiscoveryQuery,
 } from './model';
 import { reportEntries, reportOptions, reportTimeline } from './worklog-report';
 import { listAuthors, listTimesheet } from './service';
 import { exportTimesheet } from './export';
-import { plannerQuery, PlannerResponse } from './planner-model';
-import { plannerIssues, plannerExport } from './planner';
+import { plannerQuery, PlannerDiscoveryResponse, PlannerResponse } from './planner-model';
+import { plannerDiscovery, plannerIssues, plannerExport } from './planner';
 
 export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Reports'] } })
   .use(authContext)
@@ -51,6 +52,24 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
       reportAccess: true,
       response: { 200: PlannerResponse, ...commonErrors },
       detail: { summary: 'Get workspace Planner issues' },
+    },
+  )
+  .get(
+    '/workspaces/:workspaceId/reports/planner/discovery',
+    ({ params, query, user, request, selfUserId }) =>
+      plannerDiscovery(
+        params.workspaceId,
+        requireUser(user).id,
+        request.headers,
+        query,
+        selfUserId,
+      ),
+    {
+      params: reportParams,
+      query: plannerDiscoveryQuery,
+      reportAccess: true,
+      response: { 200: PlannerDiscoveryResponse, ...commonErrors },
+      detail: { summary: 'Discover workspace Planner issues' },
     },
   )
   .get(
