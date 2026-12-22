@@ -1,16 +1,12 @@
-import { timingSafeEqual } from 'node:crypto';
 import { eveChannel } from 'eve/channels/eve';
+import { authenticate } from '../profiles';
 
 export default eveChannel({
-  auth(request) {
-    const token = process.env.EVE_LOCAL_TOKEN;
-    const header = request.headers.get('authorization');
-    if (!token || !header) return null;
-
-    const expected = Buffer.from(`Bearer ${token}`);
-    const actual = Buffer.from(header);
-    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
-
-    return { authenticator: 'local-token', principalId: 'local', principalType: 'service' };
+  async auth(request) {
+    const match = /^Bearer ([\w-]{43})$/.exec(request.headers.get('authorization') ?? '');
+    if (!match) return null;
+    const principalId = await authenticate(match[1]);
+    if (!principalId) return null;
+    return { authenticator: 'eve-agent', principalId, principalType: 'service', attributes: {} };
   },
 });

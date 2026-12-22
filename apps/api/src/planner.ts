@@ -12,6 +12,7 @@ import { issueTypeRoutes } from './modules/issue-types';
 import { labelRoutes } from './modules/labels';
 import { aiAgentRoutes } from './modules/agents/core';
 import { integrationRoutes } from './modules/agents/integrations';
+import { eveRoutes } from './modules/agents/eve';
 import { agentSkillRoutes } from './modules/agents/skills';
 import { agentToolRoutes } from './modules/agents/tools';
 import { customFieldRoutes } from './modules/custom-fields';
@@ -90,6 +91,7 @@ export const planner = new Elysia({ name: 'planner' })
   .use(labelRoutes)
   .use(aiAgentRoutes)
   .use(integrationRoutes)
+  .use(eveRoutes)
   .use(agentSkillRoutes)
   .use(agentToolRoutes)
   .use(customFieldRoutes)

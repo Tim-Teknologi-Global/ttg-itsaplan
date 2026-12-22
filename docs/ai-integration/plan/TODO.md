@@ -1,14 +1,14 @@
 # Eve implementation handoff
 
-**Phase 0 is incomplete. Start with team-scoped provider credentials and dynamic profiles.** The standalone server accepts sessions. The dashboard cannot configure Eve yet.
+**Phase 0 is incomplete.** Team owners can create, list and revoke Eve agents under AI agents. Clients call Eve directly. The planner manages deployments; Eve needs no planner API key. Keep planner-initiated execution and optional MCP access separate.
 
 ## Resume safely
 
-1. Run `git status --short --untracked-files=all` on `farid/implement-ai-service`. The handoff includes uncommitted changes and untracked files under `apps/eve`, `scripts` and `docs/ai-integration`. Preserve them. A fresh clone needs those files too.
+1. Run `git status --short --untracked-files=all` before changing code. Preserve local changes.
 2. Read the root and affected apps' `AGENTS.md` files, the [integration plan](README.md), [agent access rules](../../dev/agents.md) and [endpoint contract](../../agent-endpoint.md).
 3. Run `bun install --frozen-lockfile` from the root. Use Node 26 for Eve. If the shell defaults to Node 22, use `mise exec node@26.14.0 -- bun run dev:eve`.
-4. Follow [local setup](../../../apps/eve/README.md) for the database and local token. Leave `OPENAI_API_KEY` unset. Never print or commit `.env` values.
-5. Use a disposable database for integration tests. Confirm the destination before `bun run eve:migrate`. The intended local database is `autofactory`, separate from `itsaplan` on the same server. Its creation and migration are unconfirmed.
+4. Follow [local setup](../../../apps/eve/README.md) for the database, management token and encryption key. Never print or commit `.env` values.
+5. Use a disposable database for integration tests. Confirm the destination before `bun run eve:migrate`. The intended local database is `autofactory`, separate from `itsaplan` on the same server. Run the migration for the `eve` schema before testing the dashboard.
 
 ## Verified foundation
 
@@ -18,26 +18,32 @@
 - [x] Include the Eve workspace manifest in all four planner Dockerfiles. Image builds remain unverified.
 - [x] Apply 38 backend migrations in a disposable database. Verify `GET /eve/v1/health` returns 200, missing authentication returns 401 and authenticated empty session creation returns 202. Confirm run rows in PostgreSQL.
 
-The restart probe returned `unsupported` for session preparation. Stored rows alone do not prove recovery. No live model call, tenant isolation test or completed workflow has passed yet.
+- [x] Run the [durability proof](../../../apps/eve/README.md#durability-proof). Resume existing approval requests after restarting the same build. Verify one local effect on approval, none on denial or cancellation, distinct dummy model bindings and session access isolation.
 
-## Next task: one credential-backed agent
+The proof does not cover interruption during an effect, credential rotation or expiry, planner team isolation, or live model calls. Treat these as pre-launch checks.
 
-**Provider keys belong in the Credentials tab, never in environment variables.** The [agent scaffold](../../../apps/eve/agent/agent.ts) selects a fixed OpenAI model. The [HTTP channel](../../../apps/eve/agent/channels/eve.ts) maps every accepted token to one local service identity. Keep it on loopback.
+## Next task: reusable credentials and revisions
 
-- [ ] Inspect the existing [integration API](../../../apps/api/src/modules/agents/integrations/index.ts) and [credential dialog](../../../apps/web/src/features/teams/components/integrations/CredentialDialog.tsx). Reuse existing permission checks and UI where applicable.
+The owner enters an OpenAI key when creating an Eve agent. Eve stores an encrypted key per profile and binds the session token to that profile. The [agent](../../../apps/eve/agent/agent.ts) selects the stored model and instructions dynamically. Keep it on loopback.
+
+- [x] Verify the [integration API](../../../apps/api/src/modules/agents/integrations/index.ts) provides team-scoped credential management and the [credential dialog](../../../apps/web/src/features/teams/components/integrations/CredentialDialog.tsx) collects provider keys. The AI Agents model selector applies to internal agents; Eve needs its own credential binding.
 - [ ] Authenticate the tenant and deployment server-side. Map one planner team to one Eve tenant. Reject caller-supplied scope changes. Keep standalone tenants independent of planner availability.
 - [ ] Add Eve-owned migrations for encrypted provider credentials, agent profiles and revisions. Keep provider credentials separate from Eve's workflow state. Store only credential references in profiles.
 - [ ] Add create, test, rotate and revoke actions in Credentials. Return masked metadata. Let authorized users select a credential and model in AI Agents. Manager rank alone grants no blanket edit access.
 - [ ] Resolve the published profile with `defineDynamic` and the provider credential with `defineModel` and `auth.getToken`. Scope `authKey` to the binding. Check token caching and revocation against the installed Eve docs under `apps/eve/node_modules/eve/docs`.
-- [ ] Remove the fixed provider setup and `OPENAI_API_KEY` from the example and setup guide. Reject missing or revoked bindings even if an ambient provider key exists.
+- [x] Select the model and key from the authenticated agent. Verify a greeting with a local provider fixture and reject the revoked token.
 - [ ] Test two tenants with different credentials in one process. Verify isolation, rotation without rebuild, revocation during a session and redaction. Use a test provider before a paid call.
 - [ ] Measure configuration reads over 20 model calls. Memoize only non-secret metadata by revision. Verify an active run retains its revision after a profile edit.
+
+## Local planner smoke test
+
+[Create an agent and say hi](../../../apps/eve/README.md#create-an-agent-and-say-hi). The one-step session workflow uses Eve's PostgreSQL queue. The planner workflow editor and issue triggers are separate tasks.
 
 ## Remaining delivery checks
 
 Use the [phase acceptance criteria](README.md#delivery-order-and-acceptance-checks) before marking each phase complete.
 
-- [ ] **0 — Durability:** pause a predefined operation for approval, restart the same build, resume and verify exactly one observable effect. Test denial, cancellation and expired access.
+- [ ] **0 — Durability:** verify expired access, credential rotation without rebuilding and recovery when interrupted during an effect.
 - [ ] **1 — Service:** run the same read-only example through a signed standalone webhook and the planner endpoint. Test duplicate delivery, heartbeats and callback retries. Add the independent Eve image and GHCR release workflow.
 - [ ] **2 — Dashboard:** complete delegated administration, credential bindings, tools, MCP configuration and test runs. Preserve native agents.
 - [ ] **3 — Workflows:** replace both preview registrations with accessible editing, trigger bindings, revision publishing, pause, rollback and live run details. The preview contains sample data only.

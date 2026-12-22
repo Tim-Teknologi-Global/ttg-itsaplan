@@ -6,10 +6,13 @@
     "node": "26.x"
   },
   "scripts": {
-    "serve:dev": ": \"${WORKFLOW_POSTGRES_URL:?Set WORKFLOW_POSTGRES_URL to the dedicated Eve database}\" && : \"${EVE_LOCAL_TOKEN:?Set EVE_LOCAL_TOKEN}\" && eve build && eve start --host 127.0.0.1 --port 3200",
-    "db:migrate": ": \"${WORKFLOW_POSTGRES_URL:?Set WORKFLOW_POSTGRES_URL to the dedicated Eve database}\" && bootstrap"
+    "serve:dev": ": \"${WORKFLOW_POSTGRES_URL:?Set WORKFLOW_POSTGRES_URL}\" && : \"${EVE_MANAGEMENT_TOKEN:?Set EVE_MANAGEMENT_TOKEN}\" && : \"${EVE_ENCRYPTION_KEY:?Set EVE_ENCRYPTION_KEY}\" && export APP_ENCRYPTION_KEY=$EVE_ENCRYPTION_KEY && eve build && eve start --host 127.0.0.1 --port 3200",
+    "db:migrate": ": \"${WORKFLOW_POSTGRES_URL:?Set WORKFLOW_POSTGRES_URL to the dedicated Eve database}\" && bootstrap && bun migrate.ts"
   },
   "dependencies": {
+    "@ai-sdk/openai": "4.0.92",
+    "@repo/crypto": "workspace:*",
+    "postgres": "3.4.9",
     "@workflow/world-postgres": "5.8.0",
     "ai": "7.1.4",
     "eve": "1.21.0"

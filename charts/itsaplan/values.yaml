@@ -49,6 +49,8 @@ api:
     # TRUSTED_PROXIES: ""
     # Public origin for incoming Git webhooks when API_URL is private; unset uses API_URL.
     # GIT_WEBHOOK_BASE_URL: ""
+    # Eve planner integration origin; empty disables integration.
+    EVE_URL: ""
     # Hosts trusted though they resolve to a private address (CSV): webhooks, attachment
     # imports, identity providers and the services custom tools call.
     # SSRF_ALLOWED_HOSTS: ""
@@ -222,6 +224,7 @@ existingSecret: ""
 # keep them out of values files: create the Secret with an external secret store and
 # set existingSecret instead.
 secrets:
+  eveManagementToken: ""
   postgresPassword: ""
   betterAuthSecret: ""
   appEncryptionKey: ""

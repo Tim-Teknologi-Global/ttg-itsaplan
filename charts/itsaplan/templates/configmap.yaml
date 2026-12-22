@@ -7,6 +7,7 @@ metadata:
 data:
   NODE_ENV: "production"
   API_URL: {{ .Values.api.env.API_URL | quote }}
+  EVE_URL: {{ .Values.api.env.EVE_URL | quote }}
   APP_URL: {{ .Values.api.env.APP_URL | quote }}
   API_PORT: {{ .Values.api.port | quote }}
   PORT: {{ .Values.web.port | quote }}

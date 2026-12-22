@@ -1,14 +1,21 @@
-import { defineAgent } from 'eve';
-import { openai } from 'eve/models/openai';
-
-if (!process.env.WORKFLOW_POSTGRES_URL) {
-  throw new Error('Set WORKFLOW_POSTGRES_URL to the dedicated Eve database');
-}
+import { createOpenAI } from '@ai-sdk/openai';
+import { defineAgent, defineDynamic } from 'eve';
+import { defineModel } from 'eve/models';
+import { profile, providerToken } from './profiles';
 
 export default defineAgent({
   defaultTools: false,
-  model: openai('gpt-4.1-mini'),
-  experimental: {
-    workflow: { world: '@workflow/world-postgres' },
-  },
+  model: defineDynamic(async (ctx) => {
+    const id = ctx.session.auth.current?.principalId;
+    if (!id) throw new Error('Missing Eve agent identity');
+    const { model } = await profile(id);
+    return defineModel({
+      id: `openai/${model}`,
+      authKey: `agent-${id}`,
+      auth: { getToken: async () => ({ token: await providerToken(id) }) },
+      create: ({ token }) =>
+        createOpenAI({ apiKey: token, baseURL: 'https://api.openai.com/v1' })(model),
+    });
+  }),
+  experimental: { workflow: { world: '@workflow/world-postgres' } },
 });

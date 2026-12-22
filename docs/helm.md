@@ -252,6 +252,7 @@ The chart then renders no Secret of its own, every pod and init container reads 
 | `DATABASE_URL`               | always, e.g. `postgres://itsaplan:<password>@<release>-itsaplan-postgresql:5432/itsaplan` with the built-in PostgreSQL |
 | `BETTER_AUTH_SECRET`         | always                                                                |
 | `APP_ENCRYPTION_KEY`         | always                                                                |
+| `EVE_MANAGEMENT_TOKEN`       | always                                                                |
 | `POSTGRES_PASSWORD`          | with the built-in PostgreSQL; the same password as in `DATABASE_URL` |
 | `S3_ACCESS_KEY_ID`           | always, except with an [IAM role](#iam-role-instead-of-access-keys); with the built-in RustFS it is also its root user |
 | `S3_SECRET_ACCESS_KEY`       | always, except with an [IAM role](#iam-role-instead-of-access-keys); with the built-in RustFS it is also its root password |

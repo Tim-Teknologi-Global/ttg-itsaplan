@@ -164,6 +164,7 @@ export const app = new Elysia()
               { name: 'Issue Types', description: 'Per-project issue types' },
               { name: 'Labels', description: 'Labels and label groups' },
               { name: 'AI Agents', description: 'AI agents attached to a project' },
+              { name: 'Eve Agents', description: 'Team-owned agent deployments on Eve' },
               {
                 name: 'Integrations',
                 description: 'Stored integration credentials (LLM keys and tool creds)',
