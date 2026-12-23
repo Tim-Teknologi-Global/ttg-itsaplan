@@ -23,18 +23,24 @@ export async function createWorkflowRun(
   tenant: string,
   agentId: string,
   draft: Parameters<typeof sql.json>[0],
+  workflowId: string | null,
 ) {
   const id = crypto.randomUUID();
-  const [run] = await sql<Run[]>`insert into eve.workflow_run (id, tenant, agent_id, draft)
-    select ${id}, ${tenant}, id, ${sql.json(draft)} from eve.agent where tenant = ${tenant} and id::text = ${agentId}
+  const [run] = await sql<
+    Run[]
+  >`insert into eve.workflow_run (id, tenant, agent_id, draft, workflow_id)
+    select ${id}, ${tenant}, id, ${sql.json(draft)}, ${workflowId} from eve.agent where tenant = ${tenant} and id::text = ${agentId}
     returning id, created_at as "createdAt", status, output`;
   return run;
 }
 
-export async function latestWorkflowRun(tenant: string) {
+export async function latestWorkflowRun(tenant: string, workflowId: string | null) {
   const [run] = await sql<(Run & { sessionId: string | null })[]>`
     select id, created_at as "createdAt", status, output, session_id as "sessionId"
-    from eve.workflow_run where tenant = ${tenant} order by created_at desc, id desc limit 1`;
+    from eve.workflow_run where tenant = ${tenant}
+      and (workflow_id = ${workflowId} or (${workflowId}::uuid is null and (
+        workflow_id is null or workflow_id = (select imported_workflow_id from eve.workflow_draft where tenant = ${tenant})
+      ))) order by created_at desc, id desc limit 1`;
   return run;
 }
 

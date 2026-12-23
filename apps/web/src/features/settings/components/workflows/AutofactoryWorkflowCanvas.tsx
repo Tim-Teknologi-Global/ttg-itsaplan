@@ -1,227 +1,249 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  addEdge,
   Background,
   Controls,
+  MarkerType,
+  MiniMap,
+  Panel,
   ReactFlow,
-  ReactFlowProvider,
-  useEdgesState,
-  useNodesState,
   useReactFlow,
   type Edge,
   type Node,
+  type OnConnect,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { PanelLeft } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { useEveAgents } from '@/services/eveAgents.service';
-import AutofactoryRunPanel from './AutofactoryRunPanel';
-import type { EveWorkflowDraft, WorkflowNodeKind } from '@/lib/api/endpoints/eveWorkflowDraft';
-import { useEveWorkflowDraft } from '@/services/eveWorkflowDraft.service';
+import type { EveWorkflowDraft } from '@/lib/api/endpoints/eveWorkflowDraft';
+import AutofactoryNodeCard from './AutofactoryNodeCard';
+import AutofactoryNodePalette, { nodeTransferType, paletteKinds } from './AutofactoryNodePalette';
+import AutofactoryNodeSettings from './AutofactoryNodeSettings';
+import type { useAutofactoryGraph } from './useAutofactoryGraph';
 
-const kinds = ['trigger', 'agent', 'model', 'mcp'] as const;
-type CanvasNode = Node<{ label: string; kind: WorkflowNodeKind; value: string }>;
+const nodeTypes = { workflow: AutofactoryNodeCard };
+const edgeOptions = { type: 'smoothstep', markerEnd: { type: MarkerType.ArrowClosed } };
 
-function Canvas({
-  initial,
-  teamId,
-  saving,
-  save,
+export default function AutofactoryWorkflowCanvas({
+  graph,
+  agents,
 }: {
-  initial: EveWorkflowDraft;
-  teamId: number;
-  saving: boolean;
-  save: (draft: EveWorkflowDraft) => void;
+  graph: ReturnType<typeof useAutofactoryGraph>;
+  agents: { id: string; name: string }[];
 }) {
   const t = useTranslations('sections.autofactory');
-  const common = useTranslations('common');
-  const { screenToFlowPosition } = useReactFlow();
+  const { resolvedTheme } = useTheme();
+  const { screenToFlowPosition, getViewport, fitView } = useReactFlow();
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!surface) return;
+    const resize = new ResizeObserver(() => {
+      void fitView({ maxZoom: 1, padding: 0.2 });
+    });
+    resize.observe(surface);
+    return () => resize.disconnect();
+  }, [surface, fitView]);
+  const [palette, setPalette] = useState(true);
   const [selected, setSelected] = useState('');
-  const { agents } = useEveAgents(teamId);
-  const agentOptions = agents.data ?? [];
-  const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(
-    initial.nodes.map(({ id, kind, value, x, y }) => ({
+  const [selection, setSelection] = useState<string[]>([]);
+  const [selectedEdges, setSelectedEdges] = useState<string[]>([]);
+  const [measured, setMeasured] = useState<Record<string, Node['measured']>>({});
+  const { draft, change, onNodesChange, remove } = graph;
+  const node = draft.nodes.find(({ id }) => id === selected);
+  const nodes: Node[] = draft.nodes.map(({ id, kind, value, x, y }) => {
+    const agent = agents.find((entry) => entry.id === value);
+    const supported = kind === 'agent' ? !!agent : kind === 'trigger' && value === 'manual';
+    return {
       id,
+      type: 'workflow',
       position: { x, y },
-      data: { kind, value, label: t(kind) },
-    })),
-  );
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
-    initial.edges.map((edge) => ({ ...edge, id: `${edge.source}:${edge.target}` })),
-  );
-  const node = nodes.find(({ id }) => id === selected);
-  const draft = {
-    nodes: nodes.map(({ id, position: { x, y }, data: { kind, value } }) => ({
-      id,
-      kind,
-      value,
-      x,
-      y,
-    })),
-    edges: edges.map(({ source, target }) => ({ source, target })),
-  };
-  const manual = draft.nodes.find(({ kind, value }) => kind === 'trigger' && value === 'manual');
-  const agent = draft.nodes.find(
-    ({ kind, value }) => kind === 'agent' && agentOptions.some(({ id }) => id === value),
-  );
-  const canRun =
-    !saving &&
-    draft.nodes.length === 2 &&
-    draft.edges.length === 1 &&
-    !!manual &&
-    !!agent &&
-    draft.edges[0].source === manual.id &&
-    draft.edges[0].target === agent.id &&
-    JSON.stringify(draft) ===
-      JSON.stringify({
-        nodes: initial.nodes.map(({ id, kind, value, x, y }) => ({ id, kind, value, x, y })),
-        edges: initial.edges.map(({ source, target }) => ({ source, target })),
-      });
-
-  function setValue(value: string) {
-    setNodes((current) =>
-      current.map((item) =>
-        item.id === selected ? { ...item, data: { ...item.data, value } } : item,
-      ),
-    );
-  }
+      measured: measured[id],
+      selected: selection.includes(id),
+      data: {
+        kind,
+        title: kind === 'trigger' && supported ? t('manual') : t(kind),
+        summary:
+          kind === 'agent'
+            ? (agent?.name ?? t('chooseAgent'))
+            : supported
+              ? t('manualCardSummary')
+              : t('legacyNodeSummary'),
+        needsSetup: !supported,
+        connect:
+          kind === 'trigger' &&
+          supported &&
+          draft.nodes.length < 50 &&
+          draft.edges.length < 100 &&
+          !draft.edges.some(({ source }) => source === id)
+            ? () => add('agent', undefined, { id, kind, value, x, y })
+            : undefined,
+      },
+    };
+  });
+  const edges: Edge[] = draft.edges.map((edge) => ({
+    ...edge,
+    id: `${edge.source}:${edge.target}`,
+    selected: selectedEdges.includes(`${edge.source}:${edge.target}`),
+  }));
 
   function add(
-    kind: WorkflowNodeKind,
-    position = { x: 30 + 35 * nodes.length, y: 40 + 35 * nodes.length },
+    kind: (typeof paletteKinds)[number],
+    at?: { x: number; y: number },
+    source?: EveWorkflowDraft['nodes'][number],
   ) {
-    if (nodes.length >= 50) return;
+    if (draft.nodes.length >= 50) return;
     const id = crypto.randomUUID();
-    setNodes((current) => [
-      ...current,
-      { id, position, data: { kind, value: kind === 'trigger' ? 'manual' : '', label: t(kind) } },
-    ]);
+    const viewport = getViewport();
+    const position =
+      at ??
+      (source
+        ? { x: source.x + 320, y: source.y }
+        : {
+            x: (48 - viewport.x) / viewport.zoom + (kind === 'agent' ? 320 : 0),
+            y: (72 - viewport.y) / viewport.zoom + draft.nodes.length * 16,
+          });
+    change({
+      nodes: [
+        ...draft.nodes,
+        {
+          id,
+          kind,
+          value: kind === 'trigger' ? 'manual' : '',
+          x: Math.round(position.x / 16) * 16,
+          y: Math.round(position.y / 16) * 16,
+        },
+      ],
+      edges: source ? [...draft.edges, { source: source.id, target: id }] : draft.edges,
+    });
     setSelected(id);
+    setSelection([id]);
   }
 
+  const onConnect: OnConnect = ({ source, target }) => {
+    const from = draft.nodes.find(({ id }) => id === source);
+    const to = draft.nodes.find(({ id }) => id === target);
+    if (
+      from?.kind !== 'trigger' ||
+      from.value !== 'manual' ||
+      to?.kind !== 'agent' ||
+      draft.edges.some((edge) => edge.source === source || edge.target === target)
+    ) {
+      toast.error(t('invalidConnection'));
+      return;
+    }
+    change({
+      ...draft,
+      edges: [...draft.edges, { source, target }],
+    });
+  };
+
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        {kinds.map((kind) => (
-          <Button
-            key={kind}
-            variant="outline"
-            disabled={nodes.length >= 50}
-            draggable
-            onDragStart={(event) =>
-              event.dataTransfer.setData('application/autofactory-node', kind)
-            }
-            onClick={() => add(kind)}
-          >
-            {t(kind)}
-          </Button>
-        ))}
-        <Button disabled={saving} onClick={() => save(draft)}>
-          {common('save')}
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">{t('draftOnly')}</p>
+    <div className="flex min-h-0 grow overflow-hidden">
+      {palette && <AutofactoryNodePalette full={nodes.length >= 50} add={add} />}
       <div
         dir="ltr"
-        className="h-[520px] rounded-md border bg-sidebar"
-        onDragOver={(event) => event.preventDefault()}
+        ref={setSurface}
+        className="min-w-0 grow bg-background"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes(nodeTransferType)) event.preventDefault();
+        }}
         onDrop={(event) => {
-          event.preventDefault();
-          const kind = kinds.find(
-            (value) => value === event.dataTransfer.getData('application/autofactory-node'),
+          const kind = paletteKinds.find(
+            (value) => value === event.dataTransfer.getData(nodeTransferType),
           );
-          if (kind) add(kind, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+          if (kind) {
+            event.preventDefault();
+            add(kind, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+          }
         }}
       >
         <ReactFlow
-          nodes={nodes.map((item) => {
-            const { kind, value } = item.data;
-            const name =
-              kind === 'agent'
-                ? agentOptions.find(({ id }) => id === value)?.name
-                : kind === 'trigger' && value === 'manual'
-                  ? t('manual')
-                  : value;
-            return {
-              ...item,
-              data: { ...item.data, label: name ? `${t(kind)}: ${name}` : t(kind) },
-            };
-          })}
+          nodes={nodes}
           edges={edges}
-          colorMode="system"
+          nodeTypes={nodeTypes}
+          defaultEdgeOptions={edgeOptions}
+          colorMode={resolvedTheme === 'dark' ? 'dark' : 'light'}
           fitView
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onSelectionChange={({ nodes: selectedNodes }) => setSelected(selectedNodes[0]?.id ?? '')}
-          onConnect={(connection) => {
-            if (connection.source !== connection.target && edges.length < 100)
-              setEdges((current) => addEdge(connection, current));
+          fitViewOptions={{ maxZoom: 1 }}
+          snapToGrid
+          snapGrid={[16, 16]}
+          onEdgesChange={(changes) => {
+            const changed = changes.filter((event) => event.type === 'select');
+            if (changed.length)
+              setSelectedEdges((current) => [
+                ...current.filter((id) => !changed.some((event) => event.id === id)),
+                ...changed.filter((event) => event.selected).map(({ id }) => id),
+              ]);
+          }}
+          onNodesChange={(changes) => {
+            const dimensions = changes.filter((change) => change.type === 'dimensions');
+            if (dimensions.length) {
+              setMeasured((current) => {
+                const next = { ...current };
+                for (const { id, dimensions: size } of dimensions) {
+                  if (size) next[id] = size;
+                }
+                return next;
+              });
+            }
+            onNodesChange(changes);
+            const changed = changes.filter((event) => event.type === 'select');
+            if (changed.length)
+              setSelection((current) => [
+                ...current.filter((id) => !changed.some((event) => event.id === id)),
+                ...changed.filter((event) => event.selected).map(({ id }) => id),
+              ]);
+          }}
+          onConnect={onConnect}
+          onDelete={({ nodes, edges }) => remove(nodes, edges)}
+          onNodeClick={(_, item) => setSelected(item.id)}
+          onPaneClick={() => setSelected('')}
+          onSelectionChange={({ nodes }) => {
+            if (nodes.length === 1) setSelected(nodes[0].id);
           }}
         >
-          <Background />
+          <Background gap={16} size={1} color="var(--border)" />
           <Controls />
+          <MiniMap pannable zoomable className="!hidden 2xl:!block" />
+          <Panel position="top-left" className="flex gap-2">
+            <Button
+              variant="outline"
+              size="icon-sm"
+              aria-pressed={palette}
+              aria-label={t('nodePalette')}
+              onClick={() => setPalette(!palette)}
+            >
+              <PanelLeft />
+            </Button>
+          </Panel>
+          {!nodes.length && (
+            <Panel
+              position="top-center"
+              className="mt-14 rounded-lg bg-card p-3 text-sm text-muted-foreground"
+            >
+              {t('emptyCanvas')}
+            </Panel>
+          )}
         </ReactFlow>
       </div>
       {node && (
-        <div className="space-y-2">
-          <Label htmlFor="autofactory-node-value">{t(`${node.data.kind}Value`)}</Label>
-          {node.data.kind === 'agent' ? (
-            <Select
-              value={agentOptions.some(({ id }) => id === node.data.value) ? node.data.value : ''}
-              onValueChange={setValue}
-            >
-              <SelectTrigger id="autofactory-node-value">
-                <SelectValue placeholder={t('chooseAgent')} />
-              </SelectTrigger>
-              <SelectContent>
-                {agentOptions.map(({ id, name }) => (
-                  <SelectItem key={id} value={id}>
-                    {name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <Input
-              id="autofactory-node-value"
-              value={node.data.value}
-              maxLength={200}
-              onChange={(event) => setValue(event.target.value)}
-            />
-          )}
-        </div>
+        <AutofactoryNodeSettings
+          node={node}
+          agents={agents}
+          close={() => setSelected('')}
+          setValue={(value) =>
+            change({
+              ...draft,
+              nodes: draft.nodes.map((item) => (item.id === node.id ? { ...item, value } : item)),
+            })
+          }
+          remove={() => remove([node])}
+        />
       )}
-      <AutofactoryRunPanel teamId={teamId} canRun={canRun} />
     </div>
-  );
-}
-
-export default function AutofactoryWorkflowCanvas({ teamId }: { teamId: number }) {
-  const t = useTranslations('sections.autofactory');
-  const common = useTranslations('common');
-  const { draft, save } = useEveWorkflowDraft(teamId);
-  if (!draft.data && draft.isError) return <p role="alert">{draft.error.message}</p>;
-  if (!draft.data) return <p>{common('loading')}</p>;
-  return (
-    <ReactFlowProvider>
-      <Canvas
-        initial={draft.data}
-        teamId={teamId}
-        saving={save.isPending}
-        save={(value) => save.mutate(value, { onSuccess: () => toast.success(t('saved')) })}
-      />
-    </ReactFlowProvider>
   );
 }

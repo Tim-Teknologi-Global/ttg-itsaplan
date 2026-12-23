@@ -12,6 +12,21 @@ export const createEveAgentBody = t.Object({
 export const EveAgent = t.Object({ id: t.String(), name: t.String(), model: t.String() });
 export const CreatedEveAgent = t.Object({ ...EveAgent.properties, token: t.String() });
 
+export const EveWorkflow = t.Object({
+  id: t.String({ format: 'uuid' }),
+  name: t.String(),
+  updatedAt: t.String(),
+});
+const workflowName = t.String({ minLength: 1, maxLength: 200, pattern: '\\S' });
+export const createWorkflowBody = t.Object({
+  name: workflowName,
+  copyFrom: t.Optional(t.String({ format: 'uuid' })),
+});
+export const renameWorkflowBody = t.Object({ name: workflowName });
+export const workflowParams = t.Object({
+  teamId: t.Numeric(),
+  workflowId: t.String({ format: 'uuid' }),
+});
 export const EveWorkflowRun = t.Object({
   id: t.String(),
   createdAt: t.String(),

@@ -276,6 +276,44 @@ try {
     return true;
   });
   assert.equal(await (await request(otherRunPath, admin)).json(), null);
+
+  const workflows = '/management/team-1/workflows';
+  command([process.execPath, '--no-env-file', join(workspace, 'migrate.ts')], env);
+  command([process.execPath, '--no-env-file', join(workspace, 'migrate.ts')], env);
+  const [imported] = (await (await request(workflows, admin)).json()) as { id: string }[];
+  assert.ok(imported.id);
+  const importedPath = `${workflows}/${imported.id}`;
+  assert.deepEqual(await (await request(`${importedPath}/draft`, admin)).json(), runnableDraft);
+  assert.equal(
+    ((await (await request(`${importedPath}/latest-run`, admin)).json()) as { output: string })
+      .output,
+    'Hi!',
+  );
+  const copied = await request(workflows, admin, { name: 'Copy', copyFrom: imported.id });
+  assert.equal(copied.status, 201);
+  const copy = (await copied.json()) as { id: string; updatedAt: string };
+  assert.ok(copy.updatedAt);
+  const copyPath = `${workflows}/${copy.id}`;
+  assert.equal(await (await request(`${copyPath}/latest-run`, admin)).json(), null);
+  assert.equal((await request(copyPath.replace('team-1', 'team-2') + '/draft', admin)).status, 404);
+  assert.equal((await request(`${copyPath}/latest-run`, admin, {})).status, 202);
+  await waitFor(
+    async () =>
+      ((await (await request(`${copyPath}/latest-run`, admin)).json()) as { status: string })
+        .status === 'completed',
+  );
+  for (const url of [importedPath, copyPath]) {
+    const removed = await fetch(`${base}${url}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${admin}` },
+    });
+    assert.equal(removed.status, 204);
+  }
+  command([process.execPath, '--no-env-file', join(workspace, 'migrate.ts')], env);
+  assert.deepEqual(await (await request(workflows, admin)).json(), []);
+  console.log(
+    'Named workflows preserved the legacy draft and run, isolated copies, and stayed deleted after migration.',
+  );
   const revoke = (prefix: string) =>
     fetch(`${base}${prefix}/${id}`, {
       method: 'DELETE',

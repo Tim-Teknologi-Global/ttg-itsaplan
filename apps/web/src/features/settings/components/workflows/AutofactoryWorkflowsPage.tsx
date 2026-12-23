@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import SectionPageView from '@/components/common/page/SectionPageView';
 import { Button } from '@/components/ui/button';
@@ -15,15 +17,20 @@ import {
 import { useCurrentWorkspace } from '@/hooks/useCurrentWorkspace';
 import { useTeamsQuery } from '@/services/teams.service';
 import AutofactoryAgentsDialog from './AutofactoryAgentsDialog';
-import AutofactoryWorkflowCanvas from './AutofactoryWorkflowCanvas';
+import AutofactoryWorkflowList from './AutofactoryWorkflowList';
+import AutofactoryWorkflowEditor from './AutofactoryWorkflowEditor';
 
-export default function AutofactoryWorkflowsPage() {
+export default function AutofactoryWorkflowsPage({ workflowId }: { workflowId?: string } = {}) {
   const t = useTranslations('teams');
   const common = useTranslations('common');
+  const workflows = useTranslations('sections.autofactory');
   const sections = useTranslations('sections.settings');
   const workspace = useCurrentWorkspace();
   const teamsQuery = useTeamsQuery();
-  const [selection, setSelection] = useState('');
+  const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
+  const params = useSearchParams();
+  const href = `/${workspaceSlug}/-/workflows`;
+  const [selection, setSelection] = useState(params.get('team') ?? '');
   const [openTeamId, setOpenTeamId] = useState<number | null>(null);
   const teams = (teamsQuery.data ?? []).filter(
     (team) =>
@@ -32,12 +39,30 @@ export default function AutofactoryWorkflowsPage() {
   const selected = teams.find((team) => String(team.id) === selection) ?? teams[0];
   const openTeam = teams.find((team) => team.id === openTeamId);
 
+  if (workflowId && selected && String(selected.id) === selection) {
+    return (
+      <AutofactoryWorkflowEditor
+        key={`${selected.id}:${workflowId}`}
+        teamId={selected.id}
+        id={workflowId}
+        backHref={`${href}?team=${selected.id}`}
+      />
+    );
+  }
+
   return (
     <SectionPageView title={sections('workflows.label')} description="Autofactory" wide>
       {teamsQuery.isPending ? (
         <p>{common('loading')}</p>
       ) : teamsQuery.isError ? (
         <p role="alert">{teamsQuery.error.message}</p>
+      ) : workflowId ? (
+        <div className="space-y-2">
+          <p role="alert">{workflows('workflowUnavailable')}</p>
+          <Link href={href} className="underline">
+            {workflows('backToWorkflows')}
+          </Link>
+        </div>
       ) : selected ? (
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-2">
@@ -60,7 +85,9 @@ export default function AutofactoryWorkflowsPage() {
       ) : (
         <p className="text-sm text-muted-foreground">{t('agents.noAccess')}</p>
       )}
-      {selected && <AutofactoryWorkflowCanvas key={selected.id} teamId={selected.id} />}
+      {selected && !workflowId && (
+        <AutofactoryWorkflowList key={selected.id} teamId={selected.id} href={href} />
+      )}
       {openTeam && (
         <AutofactoryAgentsDialog
           key={openTeam.id}

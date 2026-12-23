@@ -58,9 +58,15 @@ To use the dashboard, start or restart the planner with `bun run dev` in a separ
 
 ## Save a workflow draft
 
-Select a team in **Workflows**. Drag or select Trigger, Agent, Model and MCP blocks. Connect their handles and select a block to set its reference. Choose **Save** to save the team's draft in Autofactory.
+Run `bun run eve:migrate` before starting Autofactory. The migration imports each saved team draft and its test runs into a named workflow. It keeps saved Model and MCP references for inspection.
 
-Autofactory stores one draft per team. To test it, connect a Manual Trigger to one Agent, select a team agent and save. Choose **Test saved draft** to send a fixed greeting prompt. Choose **Refresh result** to read the latest status and reply from Autofactory. The canvas does not publish workflows, register triggers or connect to MCP servers.
+1. Select a team you own under **Workflows**, then open or create a workflow.
+2. Add a **Manual** trigger. Use **Add connected step** to attach an **Agent**.
+3. Open the Agent settings and select a team agent. Wait for the draft to save.
+4. Choose **Test saved draft** to send a fixed greeting prompt.
+5. Choose **Refresh result** to check the latest status and reply. Reopen **Runs** after reloading to inspect the same result.
+
+Autofactory supports draft testing. Publishing, external triggers and MCP execution are unavailable in the editor.
 
 ## Limits
 

@@ -1,7 +1,15 @@
 import { timingSafeEqual } from 'node:crypto';
-import { defineChannel, DELETE, GET, POST, PUT } from 'eve/channels';
+import { defineChannel, DELETE, GET, PATCH, POST, PUT } from 'eve/channels';
 import { createAgent, listAgents, removeAgent } from '../profiles';
-import { saveWorkflowDraft, validWorkflowDraft, workflowDraft } from '../workflow-draft';
+import {
+  createWorkflow,
+  listWorkflows,
+  removeWorkflow,
+  saveWorkflowDraft,
+  updateWorkflowName,
+  validWorkflowDraft,
+  workflowDraft,
+} from '../workflow-draft';
 import {
   attachWorkflowSession,
   createWorkflowRun,
@@ -21,15 +29,63 @@ function authorized(request: Request) {
 
 const path = '/eve/v1/management/:tenant/agents';
 const runsPath = '/eve/v1/management/:tenant/workflow-runs/latest';
-export default defineChannel({
-  routes: [
-    POST(runsPath, async (request, { params, from }) => {
+const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const workflowsPath = '/eve/v1/management/:tenant/workflows';
+function draftRoute(path: string) {
+  return PUT(path, async (request, { params }) => {
+    if (!authorized(request)) return new Response(null, { status: 401 });
+    if (params.id && !uuid.test(params.id)) return new Response(null, { status: 404 });
+    const reader = request.body?.getReader();
+    if (!reader) return new Response(null, { status: 400 });
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > 32768) {
+        await reader.cancel();
+        return new Response(null, { status: 413 });
+      }
+      chunks.push(value);
+    }
+    let draft;
+    try {
+      draft = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch {
+      return new Response(null, { status: 400 });
+    }
+    if (!validWorkflowDraft(draft)) return new Response(null, { status: 400 });
+    const { nodes, edges } = draft;
+    const saved = await saveWorkflowDraft(
+      params.tenant,
+      {
+        nodes: nodes.map(({ id, kind, value, x, y }: Record<string, unknown>) => ({
+          id,
+          kind,
+          value,
+          x,
+          y,
+        })),
+        edges: edges.map(({ source, target }: Record<string, unknown>) => ({ source, target })),
+      },
+      params.id,
+    );
+    return new Response(null, { status: saved ? 204 : 404 });
+  });
+}
+
+function runRoutes(path: string) {
+  return [
+    POST(path, async (request, { params, from }) => {
       if (!authorized(request)) return new Response(null, { status: 401 });
+      if (params.id && !uuid.test(params.id)) return new Response(null, { status: 404 });
       const { tenant } = params;
-      const draft = await workflowDraft(tenant);
+      const draft = await workflowDraft(tenant, params.id);
+      if (!draft) return new Response(null, { status: 404 });
       const agentId = manualAgentId(draft);
       if (!agentId) return new Response(null, { status: 400 });
-      const run = await createWorkflowRun(tenant, agentId, draft);
+      const run = await createWorkflowRun(tenant, agentId, draft, params.id ?? null);
       if (!run) return new Response(null, { status: 400 });
       try {
         const delivery = await from(run.id).send(
@@ -51,10 +107,12 @@ export default defineChannel({
         return Response.json(run, { status: 202 });
       }
     }),
-    GET(runsPath, async (request, { params, attachSession, resolveSession }) => {
+    GET(path, async (request, { params, attachSession, resolveSession }) => {
       if (!authorized(request)) return new Response(null, { status: 401 });
       const { tenant } = params;
-      const run = await latestWorkflowRun(tenant);
+      if (params.id && (!uuid.test(params.id) || !(await workflowDraft(tenant, params.id))))
+        return new Response(null, { status: 404 });
+      const run = await latestWorkflowRun(tenant, params.id ?? null);
       if (!run) return Response.json(null);
       const { sessionId, ...result } = run;
       if (result.status === 'running') {
@@ -71,46 +129,63 @@ export default defineChannel({
       }
       return Response.json(result);
     }),
+  ];
+}
+
+export default defineChannel({
+  routes: [
+    GET(workflowsPath, async (request, { params }) => {
+      if (!authorized(request)) return new Response(null, { status: 401 });
+      return Response.json(await listWorkflows(params.tenant));
+    }),
+    POST(workflowsPath, async (request, { params }) => {
+      if (!authorized(request)) return new Response(null, { status: 401 });
+      const input = await request.json().catch(() => null);
+      if (
+        !input ||
+        typeof input.name !== 'string' ||
+        !input.name.trim() ||
+        input.name.length > 200 ||
+        (input.copyFrom !== undefined &&
+          (typeof input.copyFrom !== 'string' || !uuid.test(input.copyFrom)))
+      )
+        return new Response(null, { status: 400 });
+      const draft = input.copyFrom ? await workflowDraft(params.tenant, input.copyFrom) : undefined;
+      if (input.copyFrom && !draft) return new Response(null, { status: 404 });
+      return Response.json(await createWorkflow(params.tenant, input.name.trim(), draft), {
+        status: 201,
+      });
+    }),
+    PATCH(`${workflowsPath}/:id`, async (request, { params }) => {
+      if (!authorized(request)) return new Response(null, { status: 401 });
+      if (!uuid.test(params.id)) return new Response(null, { status: 404 });
+      const input = await request.json().catch(() => null);
+      if (!input || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 200)
+        return new Response(null, { status: 400 });
+      const workflow = await updateWorkflowName(params.tenant, params.id, input.name.trim());
+      return workflow ? Response.json(workflow) : new Response(null, { status: 404 });
+    }),
+    DELETE(`${workflowsPath}/:id`, async (request, { params }) => {
+      if (!authorized(request)) return new Response(null, { status: 401 });
+      if (!uuid.test(params.id)) return new Response(null, { status: 404 });
+      return new Response(null, {
+        status: (await removeWorkflow(params.tenant, params.id)) ? 204 : 404,
+      });
+    }),
+    GET(`${workflowsPath}/:id/draft`, async (request, { params }) => {
+      if (!authorized(request)) return new Response(null, { status: 401 });
+      if (!uuid.test(params.id)) return new Response(null, { status: 404 });
+      const draft = await workflowDraft(params.tenant, params.id);
+      return draft ? Response.json(draft) : new Response(null, { status: 404 });
+    }),
+    draftRoute(`${workflowsPath}/:id/draft`),
+    ...runRoutes(runsPath),
+    ...runRoutes(`${workflowsPath}/:id/latest-run`),
     GET('/eve/v1/management/:tenant/workflow-draft', async (request, { params }) => {
       if (!authorized(request)) return new Response(null, { status: 401 });
       return Response.json(await workflowDraft(params.tenant));
     }),
-    PUT('/eve/v1/management/:tenant/workflow-draft', async (request, { params }) => {
-      if (!authorized(request)) return new Response(null, { status: 401 });
-      const reader = request.body?.getReader();
-      if (!reader) return new Response(null, { status: 400 });
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > 32768) {
-          await reader.cancel();
-          return new Response(null, { status: 413 });
-        }
-        chunks.push(value);
-      }
-      let draft;
-      try {
-        draft = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      } catch {
-        return new Response(null, { status: 400 });
-      }
-      if (!validWorkflowDraft(draft)) return new Response(null, { status: 400 });
-      const { nodes, edges } = draft;
-      await saveWorkflowDraft(params.tenant, {
-        nodes: nodes.map(({ id, kind, value, x, y }: Record<string, unknown>) => ({
-          id,
-          kind,
-          value,
-          x,
-          y,
-        })),
-        edges: edges.map(({ source, target }: Record<string, unknown>) => ({ source, target })),
-      });
-      return new Response(null, { status: 204 });
-    }),
+    draftRoute('/eve/v1/management/:tenant/workflow-draft'),
     GET(path, async (request, { params }) => {
       if (!authorized(request)) return new Response(null, { status: 401 });
       return Response.json(await listAgents(params.tenant));
