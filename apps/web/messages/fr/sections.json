@@ -1,4 +1,28 @@
 {
+  "autofactory": {
+    "trigger": "Trigger",
+    "agent": "Agent",
+    "model": "Model",
+    "mcp": "MCP",
+    "triggerValue": "Trigger reference",
+    "agentValue": "Agent reference",
+    "modelValue": "Model reference",
+    "mcpValue": "MCP connection reference",
+    "draftOnly": "Drag blocks onto the canvas or select them to add. Only Manual Trigger → Agent can run. Do not enter credentials here.",
+    "manual": "Manual",
+    "chooseAgent": "Select an Autofactory agent",
+    "latestRun": "Latest test run",
+    "testRun": "Test saved draft",
+    "refreshRun": "Refresh result",
+    "testRunHint": "Connect a Manual Trigger to an agent from this team, then save the draft.",
+    "runStatus": {
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "saved": "Workflow draft saved"
+  },
   "account": {
     "profile": "Profil",
     "preferences": "Préférences",

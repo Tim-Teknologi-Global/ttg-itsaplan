@@ -494,6 +494,8 @@
     "noGroupMatches": "لا توجد أدوات في المجموعات المختارة."
   },
   "agents": {
+    "providerContextWindow": "Context window (tokens)",
+    "providerBaseUrl": "Provider base URL",
     "projectDefaultsColumn": "المشاريع الجديدة",
     "projectDefaultsHint": "ينضم الوكلاء المفعّلون هنا إلى كل مشروع جديد في هذا الفريق. تحتفظ المشاريع الحالية ونسخ المشاريع بوكلائها.",
     "projectDefaultAria": "إضافة {agent} إلى المشاريع الجديدة",

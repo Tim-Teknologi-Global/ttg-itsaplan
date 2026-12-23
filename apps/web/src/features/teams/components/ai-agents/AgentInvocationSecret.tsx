@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import ConfirmDialog from '@/components/common/overlay/ConfirmDialog';
 import { useAgentSection } from '../../context/agentSection';
-import AgentKeyValue from './AgentKeyValue';
+import AgentKeyValue from '@/components/common/fields/AgentKeyValue';
 
 // The key the endpoint checks every request against. Unlike the API key it is kept
 // readable, because the server signs each request with it.

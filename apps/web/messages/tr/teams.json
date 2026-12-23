@@ -494,6 +494,8 @@
     "noGroupMatches": "Seçilen gruplarda araç yok."
   },
   "agents": {
+    "providerContextWindow": "Context window (tokens)",
+    "providerBaseUrl": "Provider base URL",
     "projectDefaultsColumn": "Yeni projeler",
     "projectDefaultsHint": "Burada açılan ajanlar bu takımdaki her yeni projeye katılır. Mevcut projeler ve proje kopyaları kendi ajanlarını korur.",
     "projectDefaultAria": "{agent} ajanını yeni projelere ekle",

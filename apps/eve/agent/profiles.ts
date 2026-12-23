@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { decryptSecret, encryptSecret, type EncryptedSecret } from '@repo/crypto';
 import postgres from 'postgres';
+import { DEFAULT_BASE_URL, providerBaseUrl } from './provider';
 
 const url = process.env.WORKFLOW_POSTGRES_URL;
 if (!url) throw new Error('Set WORKFLOW_POSTGRES_URL');
@@ -11,7 +12,7 @@ function digest(token: string) {
 }
 
 export async function createAgent(tenant: string, input: Record<string, unknown>) {
-  const { name, instructions, model, apiKey } = input;
+  const { name, instructions, model, apiKey, contextWindowTokens } = input;
   if (
     typeof name !== 'string' ||
     !name.trim() ||
@@ -26,11 +27,21 @@ export async function createAgent(tenant: string, input: Record<string, unknown>
   )
     return null;
 
+  const baseUrl = await providerBaseUrl(input.baseUrl);
+  if (!baseUrl || (baseUrl !== DEFAULT_BASE_URL && contextWindowTokens === undefined)) return null;
+  if (
+    contextWindowTokens !== undefined &&
+    (typeof contextWindowTokens !== 'number' ||
+      !Number.isInteger(contextWindowTokens) ||
+      contextWindowTokens < 1 ||
+      contextWindowTokens > 2_147_483_647)
+  )
+    return null;
   const id = randomUUID();
   const token = randomBytes(32).toString('base64url');
   const credential = encryptSecret(apiKey);
-  await sql`insert into eve.agent (id, tenant, name, model, instructions, credential, token_hash)
-    values (${id}, ${tenant}, ${name}, ${model}, ${instructions}, ${sql.json({ ...credential })}, ${digest(token)})`;
+  await sql`insert into eve.agent (id, tenant, name, model, instructions, credential, token_hash, base_url, context_window_tokens)
+    values (${id}, ${tenant}, ${name}, ${model}, ${instructions}, ${sql.json({ ...credential })}, ${digest(token)}, ${baseUrl}, ${contextWindowTokens ?? null})`;
   return { id, name, model, token };
 }
 
@@ -52,8 +63,10 @@ export async function authenticate(token: string) {
 
 export async function profile(id?: string) {
   if (!id) throw new Error('Missing Eve agent identity');
-  const [row] = await sql<{ model: string; instructions: string }[]>`
-    select model, instructions from eve.agent where id = ${id}`;
+  const [row] = await sql<
+    { model: string; instructions: string; baseUrl: string; contextWindowTokens: number | null }[]
+  >`
+    select model, instructions, base_url as "baseUrl", context_window_tokens as "contextWindowTokens" from eve.agent where id = ${id}`;
   if (!row) throw new Error('Eve agent is unavailable');
   return row;
 }

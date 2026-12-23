@@ -1,7 +1,12 @@
 import { request } from '../core/client';
 
 export type EveAgent = { id: string; name: string; model: string };
-export type EveAgentInput = Omit<EveAgent, 'id'> & { instructions: string; apiKey: string };
+export type EveAgentInput = Omit<EveAgent, 'id'> & {
+  instructions: string;
+  apiKey: string;
+  baseUrl?: string;
+  contextWindowTokens?: number;
+};
 
 const endpoint = (teamId: number) => `/teams/${teamId}/eve-agents`;
 

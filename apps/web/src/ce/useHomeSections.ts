@@ -5,11 +5,7 @@ import { useCurrentWorkspace } from '@/hooks/useCurrentWorkspace';
 import ReportsPage from '@/features/reports/ReportsPage';
 import { useTranslations } from 'next-intl';
 import type { HomeMenu, HomeSections } from '@/utils/homeSections';
-import SettingsWorkflowsPreview from '@/features/settings/components/workflows/SettingsWorkflowsPreview';
-
-// A self-hosted instance lists the core's menu under Home, with a preview of the agent workflows
-// of its projects after the schedules, as Pro lists them there. The hosted build can return it
-// with places and groups of its own.
+import AutofactoryWorkflowsPage from '@/features/settings/components/workflows/AutofactoryWorkflowsPage';
 export default function useHomeSections(core: HomeMenu): HomeSections {
   const t = useTranslations('sections.settings');
   const workspace = useCurrentWorkspace();
@@ -21,7 +17,7 @@ export default function useHomeSections(core: HomeMenu): HomeSections {
       label: t('workflows.label'),
       icon: Workflow,
       group: 'ai-team',
-      Component: SettingsWorkflowsPreview,
+      Component: AutofactoryWorkflowsPage,
     },
     ...core.sections.slice(at),
   ];

@@ -14,6 +14,8 @@ const input = {
   model: 'gpt-4.1-mini',
   instructions: 'Say hi',
   apiKey: 'fixture',
+  baseUrl: 'https://provider.example.com/v1',
+  contextWindowTokens: 64_000,
 };
 
 beforeEach(async () => {
@@ -42,6 +44,12 @@ it('limits Eve management to owners and rejects invalid profiles before dispatch
   const denied = member.teams({ teamId })['eve-agents'];
   expect((await denied.get()).status).toBe(403);
   expect((await denied.post(input)).status).toBe(403);
+  const deniedDraft = member.teams({ teamId })['eve-workflow-draft'];
+  expect((await deniedDraft.get()).status).toBe(403);
+  expect((await deniedDraft.put({ nodes: [], edges: [] })).status).toBe(403);
+  const deniedRun = member.teams({ teamId })['eve-workflow-run'];
+  expect((await deniedRun.get()).status).toBe(403);
+  expect((await deniedRun.post()).status).toBe(403);
   expect((await denied({ id: crypto.randomUUID() }).delete()).status).toBe(403);
   expect((await agents.get()).status).toBe(503);
   for (const invalid of [{ name: ' ' }, { instructions: '' }, { apiKey: '' }, { model: '../x' }]) {
@@ -50,7 +58,14 @@ it('limits Eve management to owners and rejects invalid profiles before dispatch
 });
 
 it('scopes management requests to the authenticated team and returns the runner token once', async () => {
-  const { teamId, agents } = await setup();
+  const { owner, teamId, agents } = await setup();
+  const runClient = owner.teams({ teamId })['eve-workflow-run'];
+  const run = {
+    id: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
+    status: 'running',
+    output: '',
+  };
   const profile = { id: crypto.randomUUID(), name: input.name, model: input.model };
   const requests: string[] = [];
   const server = Bun.serve({
@@ -60,10 +75,17 @@ it('scopes management requests to the authenticated team and returns the runner 
       requests.push(`${req.method} ${new URL(req.url).pathname}`);
       if (req.headers.get('authorization') !== 'Bearer fixture-admin')
         return new Response(null, { status: 401 });
+      if (new URL(req.url).pathname.endsWith('/workflow-runs/latest'))
+        return req.method === 'GET' ? Response.json(run) : Response.json(run, { status: 202 });
       if (req.method === 'DELETE') return new Response(null, { status: 204 });
       if (req.method === 'GET') return Response.json([profile]);
       const body = await req.json();
-      if (body.apiKey !== input.apiKey) return new Response(null, { status: 400 });
+      if (
+        body.apiKey !== input.apiKey ||
+        body.baseUrl !== input.baseUrl ||
+        body.contextWindowTokens !== input.contextWindowTokens
+      )
+        return new Response(null, { status: 400 });
       return Response.json({ ...profile, token: 'session-token' }, { status: 201 });
     },
   });
@@ -77,7 +99,18 @@ it('scopes management requests to the authenticated team and returns the runner 
     expect((await agents.get()).data).toEqual([profile]);
     expect((await agents({ id: profile.id }).delete()).status).toBe(204);
     const path = `/eve/v1/management/team-${teamId}/agents`;
-    expect(requests).toEqual([`POST ${path}`, `GET ${path}`, `DELETE ${path}/${profile.id}`]);
+    expect((await runClient.post()).status).toBe(202);
+    const latest = await runClient.get();
+    expect(latest.status).toBe(200);
+    expect(JSON.stringify(latest.data)).toBe(JSON.stringify(run));
+    const runPath = `/eve/v1/management/team-${teamId}/workflow-runs/latest`;
+    expect(requests).toEqual([
+      `POST ${path}`,
+      `GET ${path}`,
+      `DELETE ${path}/${profile.id}`,
+      `POST ${runPath}`,
+      `GET ${runPath}`,
+    ]);
     process.env.EVE_MANAGEMENT_TOKEN = 'wrong';
     expect((await agents.get()).status).toBe(502);
   } finally {

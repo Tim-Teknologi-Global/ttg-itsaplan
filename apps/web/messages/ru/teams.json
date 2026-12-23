@@ -494,6 +494,8 @@
     "noGroupMatches": "В выбранных группах нет инструментов."
   },
   "agents": {
+    "providerContextWindow": "Context window (tokens)",
+    "providerBaseUrl": "Provider base URL",
     "projectDefaultsColumn": "Новые проекты",
     "projectDefaultsHint": "Агенты, включённые здесь, добавляются во все новые проекты команды. Существующие проекты и копии проектов сохраняют своих агентов.",
     "projectDefaultAria": "Добавлять {agent} в новые проекты",

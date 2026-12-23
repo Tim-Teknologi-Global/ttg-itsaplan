@@ -1,0 +1,73 @@
+import postgres from 'postgres';
+import type { SessionReader } from 'eve/sessions';
+
+const url = process.env.WORKFLOW_POSTGRES_URL;
+if (!url) throw new Error('Set WORKFLOW_POSTGRES_URL');
+const sql = postgres(url, { max: 2, idle_timeout: 10 });
+
+type Status = 'running' | 'completed' | 'failed' | 'cancelled';
+type Run = { id: string; createdAt: Date; status: Status; output: string };
+
+export function manualAgentId(draft: {
+  nodes: { id: string; kind: string; value: string }[];
+  edges: { source: string; target: string }[];
+}) {
+  const trigger = draft.nodes.find((node) => node.kind === 'trigger' && node.value === 'manual');
+  const agent = draft.nodes.find((node) => node.kind === 'agent' && node.value);
+  if (draft.nodes.length !== 2 || draft.edges.length !== 1 || !trigger || !agent) return;
+  const [edge] = draft.edges;
+  if (edge.source === trigger.id && edge.target === agent.id) return agent.value;
+}
+
+export async function createWorkflowRun(
+  tenant: string,
+  agentId: string,
+  draft: Parameters<typeof sql.json>[0],
+) {
+  const id = crypto.randomUUID();
+  const [run] = await sql<Run[]>`insert into eve.workflow_run (id, tenant, agent_id, draft)
+    select ${id}, ${tenant}, id, ${sql.json(draft)} from eve.agent where tenant = ${tenant} and id::text = ${agentId}
+    returning id, created_at as "createdAt", status, output`;
+  return run;
+}
+
+export async function latestWorkflowRun(tenant: string) {
+  const [run] = await sql<(Run & { sessionId: string | null })[]>`
+    select id, created_at as "createdAt", status, output, session_id as "sessionId"
+    from eve.workflow_run where tenant = ${tenant} order by created_at desc, id desc limit 1`;
+  return run;
+}
+
+export async function attachWorkflowSession(tenant: string, id: string, sessionId: string) {
+  await sql`update eve.workflow_run set session_id = ${sessionId} where tenant = ${tenant} and id = ${id}`;
+}
+
+export async function settleWorkflowRun(
+  tenant: string,
+  id: string,
+  status: Exclude<Status, 'running'>,
+  output = '',
+) {
+  await sql`update eve.workflow_run set status = ${status}, output = ${output}
+    where tenant = ${tenant} and id = ${id} and status = 'running'`;
+}
+
+export async function readWorkflowOutcome(reader: SessionReader, signal: AbortSignal) {
+  let output = '';
+  for await (const event of reader.stream({ follow: false, signal })) {
+    if (
+      event.type === 'content.completed' &&
+      event.data.kind === 'text' &&
+      event.data.phase === 'reply'
+    ) {
+      output = (output + event.data.value).slice(0, 16_000);
+    }
+    if (event.type === 'turn.settled') {
+      const status = event.data.outcome;
+      if (status === 'completed') return { status, output } as const;
+      if (status === 'cancelled') return { status, output: '' } as const;
+      return { status: 'failed', output: '' } as const;
+    }
+    if (event.type === 'session.ended') return { status: 'failed', output: '' } as const;
+  }
+}

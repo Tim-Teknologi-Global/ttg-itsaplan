@@ -494,6 +494,8 @@
     "noGroupMatches": "Tidak ada alat di grup yang dipilih."
   },
   "agents": {
+    "providerContextWindow": "Context window (tokens)",
+    "providerBaseUrl": "Provider base URL",
     "projectDefaultsColumn": "Proyek baru",
     "projectDefaultsHint": "Agen yang diaktifkan di sini bergabung dengan setiap proyek baru dalam tim ini. Proyek yang sudah ada dan salinan proyek tetap memakai agen masing-masing.",
     "projectDefaultAria": "Tambahkan {agent} ke proyek baru",

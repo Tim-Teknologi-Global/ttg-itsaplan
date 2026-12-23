@@ -12,6 +12,7 @@
   "dependencies": {
     "@ai-sdk/openai": "4.0.92",
     "@repo/crypto": "workspace:*",
+    "@repo/net": "workspace:*",
     "postgres": "3.4.9",
     "@workflow/world-postgres": "5.8.0",
     "ai": "7.1.4",

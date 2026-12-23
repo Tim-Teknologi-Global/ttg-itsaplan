@@ -7,7 +7,7 @@ globalThis.fetch = async (input, init) => {
   const body = await request.json();
   if (
     request.headers.get('authorization') !== 'Bearer dummy' ||
-    body.model !== 'gpt-4.1-mini' ||
+    !['gpt-4.1-mini', 'flash'].includes(body.model) ||
     !JSON.stringify(body).includes('Reply politely.')
   )
     return new Response(null, { status: 403 });

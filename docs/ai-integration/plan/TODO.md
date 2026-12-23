@@ -24,12 +24,14 @@ The proof does not cover interruption during an effect, credential rotation or e
 
 ## Next task: reusable credentials and revisions
 
+- [x] Put the Autofactory agent form under the main Workflows tab. Keep planner AI Agents settings separate. The form accepts one provider key and an optional public HTTPS base URL per agent.
+
 The owner enters an OpenAI key when creating an Eve agent. Eve stores an encrypted key per profile and binds the session token to that profile. The [agent](../../../apps/eve/agent/agent.ts) selects the stored model and instructions dynamically. Keep it on loopback.
 
 - [x] Verify the [integration API](../../../apps/api/src/modules/agents/integrations/index.ts) provides team-scoped credential management and the [credential dialog](../../../apps/web/src/features/teams/components/integrations/CredentialDialog.tsx) collects provider keys. The AI Agents model selector applies to internal agents; Eve needs its own credential binding.
 - [ ] Authenticate the tenant and deployment server-side. Map one planner team to one Eve tenant. Reject caller-supplied scope changes. Keep standalone tenants independent of planner availability.
 - [ ] Add Eve-owned migrations for encrypted provider credentials, agent profiles and revisions. Keep provider credentials separate from Eve's workflow state. Store only credential references in profiles.
-- [ ] Add create, test, rotate and revoke actions in Credentials. Return masked metadata. Let authorized users select a credential and model in AI Agents. Manager rank alone grants no blanket edit access.
+- [ ] Add a Credentials tab under Workflows with create, test, rotate and revoke actions. Return masked metadata. Let authorized users select a credential and model in the Autofactory agent form. Manager rank alone grants no blanket edit access.
 - [ ] Resolve the published profile with `defineDynamic` and the provider credential with `defineModel` and `auth.getToken`. Scope `authKey` to the binding. Check token caching and revocation against the installed Eve docs under `apps/eve/node_modules/eve/docs`.
 - [x] Select the model and key from the authenticated agent. Verify a greeting with a local provider fixture and reject the revoked token.
 - [ ] Test two tenants with different credentials in one process. Verify isolation, rotation without rebuild, revocation during a session and redaction. Use a test provider before a paid call.
@@ -46,6 +48,9 @@ Use the [phase acceptance criteria](README.md#delivery-order-and-acceptance-chec
 - [ ] **0 — Durability:** verify expired access, credential rotation without rebuilding and recovery when interrupted during an effect.
 - [ ] **1 — Service:** run the same read-only example through a signed standalone webhook and the planner endpoint. Test duplicate delivery, heartbeats and callback retries. Add the independent Eve image and GHCR release workflow.
 - [ ] **2 — Dashboard:** complete delegated administration, credential bindings, tools, MCP configuration and test runs. Preserve native agents.
+- [x] Save a team draft from the main Workflows canvas. Connect Trigger, Agent, Model and MCP blocks with reference fields.
+- [x] Run a saved Manual Trigger → Agent draft using Autofactory. Show its latest result in the main Workflows tab.
+- [ ] Add run history, cancellation, pinned agent revisions and a read-only MCP binding to the workflow slice.
 - [ ] **3 — Workflows:** replace both preview registrations with accessible editing, trigger bindings, revision publishing, pause, rollback and live run details. The preview contains sample data only.
 - [ ] **4 — Portability:** import a versioned JSON template into another workspace as a disabled draft. Remap all resources locally and prove independence from the source.
 - [ ] **5 — Automation:** support explicit project and workflow routing, conditions, multiple agents, approvals and schedules. Never infer project scope from prompt text.

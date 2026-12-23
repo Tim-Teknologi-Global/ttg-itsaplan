@@ -494,6 +494,8 @@
     "noGroupMatches": "선택한 그룹에 도구가 없습니다."
   },
   "agents": {
+    "providerContextWindow": "Context window (tokens)",
+    "providerBaseUrl": "Provider base URL",
     "projectDefaultsColumn": "새 프로젝트",
     "projectDefaultsHint": "여기에서 켠 AI 에이전트는 이 팀의 새 프로젝트에 자동으로 참여합니다. 기존 프로젝트와 프로젝트 복사본은 각자의 AI 에이전트를 유지합니다.",
     "projectDefaultAria": "새 프로젝트에 {agent} 추가",

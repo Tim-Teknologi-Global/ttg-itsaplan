@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { useAgentCan, useAgentSection } from '../../context/agentSection';
 import ConfirmDialog from '@/components/common/overlay/ConfirmDialog';
 import { TeamFormSection } from '../TeamFormSection';
-import AgentKeyValue from './AgentKeyValue';
+import AgentKeyValue from '@/components/common/fields/AgentKeyValue';
 import { useTranslations } from 'next-intl';
 
 // The API key of an external agent. The server keeps only a hash and the key's first

@@ -494,6 +494,8 @@
     "noGroupMatches": "所选分组中没有工具。"
   },
   "agents": {
+    "providerContextWindow": "Context window (tokens)",
+    "providerBaseUrl": "Provider base URL",
     "projectDefaultsColumn": "新项目",
     "projectDefaultsHint": "在此开启的代理会加入此团队的每个新项目。现有项目及项目副本保留各自的代理。",
     "projectDefaultAria": "将 {agent} 添加到新项目",

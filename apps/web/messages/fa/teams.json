@@ -494,6 +494,8 @@
     "noGroupMatches": "در گروه‌های انتخاب‌شده ابزاری نیست."
   },
   "agents": {
+    "providerContextWindow": "Context window (tokens)",
+    "providerBaseUrl": "Provider base URL",
     "projectDefaultsColumn": "پروژه‌های جدید",
     "projectDefaultsHint": "ایجنت‌هایی که اینجا روشن شده‌اند به هر پروژه جدید در این تیم اضافه می‌شوند. پروژه‌های موجود و کپی‌های پروژه، ایجنت‌های خودشان را نگه می‌دارند.",
     "projectDefaultAria": "افزودن {agent} به پروژه‌های جدید",

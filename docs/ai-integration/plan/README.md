@@ -1,8 +1,8 @@
-# Eve integration plan
+# Autofactory integration plan
 
 [Implementation status, TODOs and handoff](TODO.md)
 
-**Proposal for the fork:** keep one dashboard in It's a Plan. Deploy Eve as an independent service from the same repository. Start with one team, one project and one read-only agent.
+**Proposal for the fork:** manage Autofactory in the main Workflows tab. Deploy Autofactory independently with Eve as its runtime. Start with one team, one project and one read-only agent.
 
 ## What the fork can reuse
 
@@ -49,6 +49,8 @@ Eve's [dynamic capabilities](https://eve.dev/docs/guides/dynamic-capabilities) r
 Pin each run to a published revision. Recheck permissions and credential validity before tool use, including resumed runs. Scope session lookup by tenant, deployment and conversation. Start fresh sessions after a profile change. Keep secrets outside prompts, workflow state and model-visible tool arguments.
 
 ## Access and credentials
+
+The Workflows tab sends provider credentials through the planner API after a team access check. Autofactory stores them encrypted. The planner does not persist provider keys.
 
 [Team managers inherit read access](../../../apps/api/src/shared/workspace-roles.ts). The [agent routes](../../../apps/api/src/modules/agents/core/index.ts) check specific actions. A manager title alone cannot authorize every setup action. See [access model](../../dev/access-model.md).
 

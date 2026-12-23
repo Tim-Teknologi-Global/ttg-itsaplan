@@ -494,6 +494,8 @@
     "noGroupMatches": "Nenhuma ferramenta nos grupos escolhidos."
   },
   "agents": {
+    "providerContextWindow": "Context window (tokens)",
+    "providerBaseUrl": "Provider base URL",
     "projectDefaultsColumn": "Novos projetos",
     "projectDefaultsHint": "Os agentes ativados aqui entram em cada novo projeto deste time. Projetos existentes e cópias de projetos mantêm seus agentes.",
     "projectDefaultAria": "Adicionar {agent} aos novos projetos",

@@ -211,6 +211,34 @@ try {
     model: 'gpt-4.1-mini',
     apiKey: 'dummy',
   };
+  assert.equal(
+    (await request(path, admin, { ...settings, baseUrl: 'http://127.0.0.1/v1' })).status,
+    400,
+  );
+  const draftPath = '/management/team-1/workflow-draft';
+  const draft = {
+    nodes: [{ id: 'trigger', kind: 'trigger', value: 'manual', x: 1, y: 2 }],
+    edges: [],
+  };
+  const putDraft = (body: unknown) =>
+    fetch(`${base}${draftPath}`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  assert.equal((await putDraft(draft)).status, 204);
+  assert.equal(
+    (await putDraft({ ...draft, edges: [{ source: 'trigger', target: 'missing' }] })).status,
+    400,
+  );
+  assert.deepEqual(await (await request(draftPath, admin)).json(), draft);
+  assert.deepEqual(await (await request('/management/team-2/workflow-draft', admin)).json(), {
+    nodes: [],
+    edges: [],
+  });
+  for (const contextWindowTokens of [0, 1.5, '64000']) {
+    assert.equal((await request(path, admin, { ...settings, contextWindowTokens })).status, 400);
+  }
   const created = await request(path, admin, settings);
   assert.equal(created.status, 201);
   const { id, token } = (await created.json()) as { id: string; token: string };
@@ -223,6 +251,31 @@ try {
   const greeting = await post('/session', token, { message: 'Hi' });
   const answer = await factsUntil(greeting.sessionId, token, 'turn.settled');
   assert.equal(answer.find(({ type }) => type === 'content.completed')?.data.value, 'Hi!');
+  const runPath = '/management/team-1/workflow-runs/latest';
+  const otherRunPath = '/management/team-2/workflow-runs/latest';
+  assert.equal((await request(runPath, admin, {})).status, 400);
+  const runnableDraft = {
+    ...draft,
+    nodes: [...draft.nodes, { id: 'agent', kind: 'agent', value: id, x: 200, y: 2 }],
+    edges: [{ source: 'trigger', target: 'agent' }],
+  };
+  assert.equal((await putDraft(runnableDraft)).status, 204);
+  assert.equal((await request(runPath, token, {})).status, 401);
+  assert.equal((await request(runPath, admin, {})).status, 202);
+  server!.kill('SIGKILL');
+  await server!.exited;
+  await start();
+  await waitFor(async () => {
+    const run = (await (await request(runPath, admin)).json()) as {
+      status: string;
+      output: string;
+    };
+    if (run.status === 'running') return false;
+    assert.equal(run.status, 'completed');
+    assert.equal(run.output, 'Hi!');
+    return true;
+  });
+  assert.equal(await (await request(otherRunPath, admin)).json(), null);
   const revoke = (prefix: string) =>
     fetch(`${base}${prefix}/${id}`, {
       method: 'DELETE',
@@ -231,7 +284,17 @@ try {
   assert.equal((await revoke(other)).status, 404);
   assert.equal((await revoke(path)).status, 204);
   assert.equal((await request('/session', token, {})).status, 401);
-  console.log('Eve agent provisioning, scope and revocation passed.');
+  const alias = await request(path, admin, {
+    ...settings,
+    model: 'flash',
+    contextWindowTokens: 64_000,
+  });
+  assert.equal(alias.status, 201);
+  const aliasToken = ((await alias.json()) as { token: string }).token;
+  const aliasGreeting = await post('/session', aliasToken, { message: 'Hi' });
+  const aliasAnswer = await factsUntil(aliasGreeting.sessionId, aliasToken, 'turn.settled');
+  assert.equal(aliasAnswer.find(({ type }) => type === 'content.completed')?.data.value, 'Hi!');
+  console.log('Eve provisioning, scope, revocation and explicit context window passed.');
 } finally {
   if (server) {
     server.kill('SIGKILL');
