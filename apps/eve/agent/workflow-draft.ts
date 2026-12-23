@@ -36,11 +36,13 @@ export function validWorkflowDraft(input: unknown) {
   return true;
 }
 
-export async function workflowDraft(tenant: string, id?: string) {
-  if (id) {
-    const [row] = await sql`select draft from eve.workflow where tenant = ${tenant} and id = ${id}`;
-    return row?.draft;
-  }
+export async function workflowDraft(tenant: string, id: string) {
+  const [row] =
+    await sql`select draft, draft_revision as revision from eve.workflow where tenant = ${tenant} and id = ${id}`;
+  return row;
+}
+
+export async function legacyWorkflowDraft(tenant: string) {
   const [row] = await sql`select draft from eve.workflow_draft where tenant = ${tenant}`;
   return row?.draft ?? { nodes: [], edges: [] };
 }
@@ -74,14 +76,12 @@ export async function removeWorkflow(tenant: string, id: string) {
 export async function saveWorkflowDraft(
   tenant: string,
   draft: Parameters<typeof sql.json>[0],
-  id?: string,
+  id: string,
+  revision: string,
 ) {
-  if (id) {
-    const result =
-      await sql`update eve.workflow set draft = ${sql.json(draft)}, updated_at = now() where tenant = ${tenant} and id = ${id}`;
-    return result.count > 0;
-  }
-  await sql`insert into eve.workflow_draft (tenant, draft) values (${tenant}, ${sql.json(draft)})
-    on conflict (tenant) do update set draft = excluded.draft`;
-  return true;
+  const [saved] =
+    await sql`update eve.workflow set draft = ${sql.json(draft)}, draft_revision = gen_random_uuid(), updated_at = now()
+    where tenant = ${tenant} and id = ${id} and draft_revision = ${revision}
+    returning draft, draft_revision as revision`;
+  return saved;
 }

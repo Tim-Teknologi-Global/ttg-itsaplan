@@ -8,7 +8,7 @@ import {
   renameEveWorkflow,
   saveEveWorkflowDraft,
   startEveWorkflowRun,
-  type EveWorkflowDraft,
+  type EveWorkflowSnapshot,
 } from '@/lib/api/endpoints/eveWorkflowDraft';
 
 export function useEveWorkflows(teamId: number) {
@@ -37,9 +37,10 @@ export function useEveWorkflowDraft(teamId: number, id: string) {
   const queryKey = ['eveWorkflowDraft', teamId, id];
   const draft = useQuery({ queryKey, queryFn: () => getEveWorkflowDraft(teamId, id) });
   const save = useMutation({
-    mutationFn: (value: EveWorkflowDraft) => saveEveWorkflowDraft(teamId, id, value),
-    onSuccess: (_result, value) => {
-      client.setQueryData(queryKey, value);
+    mutationFn: (snapshot: EveWorkflowSnapshot) => saveEveWorkflowDraft(teamId, id, snapshot),
+    onSuccess: async (saved) => {
+      await client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, saved);
       void client.invalidateQueries({ queryKey: ['eveWorkflows', teamId] });
     },
   });

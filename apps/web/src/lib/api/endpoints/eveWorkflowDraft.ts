@@ -5,6 +5,7 @@ export type EveWorkflowDraft = {
   nodes: { id: string; kind: WorkflowNodeKind; value: string; x: number; y: number }[];
   edges: { source: string; target: string }[];
 };
+export type EveWorkflowSnapshot = { draft: EveWorkflowDraft; revision: string };
 export type EveWorkflow = { id: string; name: string; updatedAt: string };
 export type EveWorkflowRun = {
   id: string;
@@ -30,6 +31,9 @@ export const getEveWorkflowRun = (teamId: number, id: string) =>
 export const startEveWorkflowRun = (teamId: number, id: string) =>
   request<EveWorkflowRun>(`${workflow(teamId, id)}/latest-run`, { method: 'POST' });
 export const getEveWorkflowDraft = (teamId: number, id: string) =>
-  request<EveWorkflowDraft>(`${workflow(teamId, id)}/draft`);
-export const saveEveWorkflowDraft = (teamId: number, id: string, draft: EveWorkflowDraft) =>
-  request<void>(`${workflow(teamId, id)}/draft`, { method: 'PUT', body: JSON.stringify(draft) });
+  request<EveWorkflowSnapshot>(`${workflow(teamId, id)}/draft`);
+export const saveEveWorkflowDraft = (teamId: number, id: string, snapshot: EveWorkflowSnapshot) =>
+  request<EveWorkflowSnapshot>(`${workflow(teamId, id)}/draft`, {
+    method: 'PUT',
+    body: JSON.stringify(snapshot),
+  });

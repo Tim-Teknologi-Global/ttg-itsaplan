@@ -3,6 +3,7 @@ import { defineChannel, DELETE, GET, PATCH, POST, PUT } from 'eve/channels';
 import { createAgent, listAgents, removeAgent } from '../profiles';
 import {
   createWorkflow,
+  legacyWorkflowDraft,
   listWorkflows,
   removeWorkflow,
   saveWorkflowDraft,
@@ -34,7 +35,7 @@ const workflowsPath = '/eve/v1/management/:tenant/workflows';
 function draftRoute(path: string) {
   return PUT(path, async (request, { params }) => {
     if (!authorized(request)) return new Response(null, { status: 401 });
-    if (params.id && !uuid.test(params.id)) return new Response(null, { status: 404 });
+    if (!uuid.test(params.id)) return new Response(null, { status: 404 });
     const reader = request.body?.getReader();
     if (!reader) return new Response(null, { status: 400 });
     const chunks: Uint8Array[] = [];
@@ -55,8 +56,13 @@ function draftRoute(path: string) {
     } catch {
       return new Response(null, { status: 400 });
     }
-    if (!validWorkflowDraft(draft)) return new Response(null, { status: 400 });
-    const { nodes, edges } = draft;
+    if (
+      !validWorkflowDraft(draft?.draft) ||
+      typeof draft.revision !== 'string' ||
+      !uuid.test(draft.revision)
+    )
+      return new Response(null, { status: 400 });
+    const { nodes, edges } = draft.draft;
     const saved = await saveWorkflowDraft(
       params.tenant,
       {
@@ -70,8 +76,12 @@ function draftRoute(path: string) {
         edges: edges.map(({ source, target }: Record<string, unknown>) => ({ source, target })),
       },
       params.id,
+      draft.revision,
     );
-    return new Response(null, { status: saved ? 204 : 404 });
+    if (saved) return Response.json(saved);
+    return new Response(null, {
+      status: (await workflowDraft(params.tenant, params.id)) ? 409 : 404,
+    });
   });
 }
 
@@ -79,14 +89,18 @@ function runRoutes(path: string) {
   return [
     POST(path, async (request, { params, from }) => {
       if (!authorized(request)) return new Response(null, { status: 401 });
-      if (params.id && !uuid.test(params.id)) return new Response(null, { status: 404 });
+      if (!params.id) return new Response(null, { status: 410 });
+      if (!uuid.test(params.id)) return new Response(null, { status: 404 });
       const { tenant } = params;
-      const draft = await workflowDraft(tenant, params.id);
-      if (!draft) return new Response(null, { status: 404 });
-      const agentId = manualAgentId(draft);
+      const snapshot = await workflowDraft(tenant, params.id);
+      if (!snapshot) return new Response(null, { status: 404 });
+      const agentId = manualAgentId(snapshot.draft);
       if (!agentId) return new Response(null, { status: 400 });
-      const run = await createWorkflowRun(tenant, agentId, draft, params.id ?? null);
-      if (!run) return new Response(null, { status: 400 });
+      const admission = await createWorkflowRun(tenant, agentId, snapshot.draft, params.id);
+      if (admission.status === 400 || admission.status === 404)
+        return new Response(null, { status: admission.status });
+      const { run } = admission;
+      if (admission.status === 200) return Response.json(run, { status: 202 });
       try {
         const delivery = await from(run.id).send(
           'Reply with a short greeting to confirm this workflow works.',
@@ -152,7 +166,7 @@ export default defineChannel({
         return new Response(null, { status: 400 });
       const draft = input.copyFrom ? await workflowDraft(params.tenant, input.copyFrom) : undefined;
       if (input.copyFrom && !draft) return new Response(null, { status: 404 });
-      return Response.json(await createWorkflow(params.tenant, input.name.trim(), draft), {
+      return Response.json(await createWorkflow(params.tenant, input.name.trim(), draft?.draft), {
         status: 201,
       });
     }),
@@ -183,9 +197,12 @@ export default defineChannel({
     ...runRoutes(`${workflowsPath}/:id/latest-run`),
     GET('/eve/v1/management/:tenant/workflow-draft', async (request, { params }) => {
       if (!authorized(request)) return new Response(null, { status: 401 });
-      return Response.json(await workflowDraft(params.tenant));
+      return Response.json(await legacyWorkflowDraft(params.tenant));
     }),
-    draftRoute('/eve/v1/management/:tenant/workflow-draft'),
+    PUT(
+      '/eve/v1/management/:tenant/workflow-draft',
+      (request) => new Response(null, { status: authorized(request) ? 410 : 401 }),
+    ),
     GET(path, async (request, { params }) => {
       if (!authorized(request)) return new Response(null, { status: 401 });
       return Response.json(await listAgents(params.tenant));

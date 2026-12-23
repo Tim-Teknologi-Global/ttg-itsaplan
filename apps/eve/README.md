@@ -66,7 +66,9 @@ Run `bun run eve:migrate` before starting Autofactory. The migration imports eac
 4. Choose **Test saved draft** to send a fixed greeting prompt.
 5. Choose **Refresh result** to check the latest status and reply. Reopen **Runs** after reloading to inspect the same result.
 
-Autofactory supports draft testing. Publishing, external triggers and MCP execution are unavailable in the editor.
+Autofactory rejects saves based on an older draft revision. The editor keeps unsaved edits in the same tab, including after navigation or reload. **Load saved draft** discards the local edits after confirmation. The legacy team draft endpoint is read-only. Open a named workflow to save or start a test.
+
+Each workflow accepts one active test at a time. A second start returns the active run. Publishing, external triggers and MCP execution are unavailable in the editor.
 
 ## Limits
 

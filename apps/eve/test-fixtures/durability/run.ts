@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { cp, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import connectPostgres from 'postgres';
 
 const node = Bun.spawnSync(['node', '--version']);
 assert.match(node.stdout.toString(), /^v26\./, 'Run the Eve proof with Node.js 26 on PATH');
@@ -220,22 +221,12 @@ try {
     nodes: [{ id: 'trigger', kind: 'trigger', value: 'manual', x: 1, y: 2 }],
     edges: [],
   };
-  const putDraft = (body: unknown) =>
-    fetch(`${base}${draftPath}`, {
+  const putDraft = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, {
       method: 'PUT',
       headers: { authorization: `Bearer ${admin}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  assert.equal((await putDraft(draft)).status, 204);
-  assert.equal(
-    (await putDraft({ ...draft, edges: [{ source: 'trigger', target: 'missing' }] })).status,
-    400,
-  );
-  assert.deepEqual(await (await request(draftPath, admin)).json(), draft);
-  assert.deepEqual(await (await request('/management/team-2/workflow-draft', admin)).json(), {
-    nodes: [],
-    edges: [],
-  });
   for (const contextWindowTokens of [0, 1.5, '64000']) {
     assert.equal((await request(path, admin, { ...settings, contextWindowTokens })).status, 400);
   }
@@ -251,17 +242,68 @@ try {
   const greeting = await post('/session', token, { message: 'Hi' });
   const answer = await factsUntil(greeting.sessionId, token, 'turn.settled');
   assert.equal(answer.find(({ type }) => type === 'content.completed')?.data.value, 'Hi!');
-  const runPath = '/management/team-1/workflow-runs/latest';
-  const otherRunPath = '/management/team-2/workflow-runs/latest';
-  assert.equal((await request(runPath, admin, {})).status, 400);
+  const legacyRunPath = '/management/team-1/workflow-runs/latest';
   const runnableDraft = {
-    ...draft,
     nodes: [...draft.nodes, { id: 'agent', kind: 'agent', value: id, x: 200, y: 2 }],
     edges: [{ source: 'trigger', target: 'agent' }],
   };
-  assert.equal((await putDraft(runnableDraft)).status, 204);
+  const sql = connectPostgres(env.WORKFLOW_POSTGRES_URL);
+  try {
+    await sql`insert into eve.workflow_draft (tenant, draft) values ('team-1', ${sql.json(runnableDraft)})`;
+    await sql`insert into eve.workflow_run (id, tenant, agent_id, draft, status, output)
+      values (${crypto.randomUUID()}, 'team-1', ${id}, ${sql.json(runnableDraft)}, 'completed', 'Imported reply')`;
+  } finally {
+    await sql.end();
+  }
+
+  const workflows = '/management/team-1/workflows';
+  command([process.execPath, '--no-env-file', join(workspace, 'migrate.ts')], env);
+  command([process.execPath, '--no-env-file', join(workspace, 'migrate.ts')], env);
+  const [imported] = (await (await request(workflows, admin)).json()) as { id: string }[];
+  assert.ok(imported.id);
+  const importedPath = `${workflows}/${imported.id}`;
+  const snapshotPath = `${importedPath}/draft`;
+  const snapshot = (await (await request(snapshotPath, admin)).json()) as {
+    draft: typeof runnableDraft;
+    revision: string;
+  };
+  assert.deepEqual(snapshot.draft, runnableDraft);
+  const runPath = `${importedPath}/latest-run`;
+  assert.equal(
+    ((await (await request(runPath, admin)).json()) as { output: string }).output,
+    'Imported reply',
+  );
+  assert.equal((await request(legacyRunPath, admin, {})).status, 410);
+  assert.equal((await putDraft(draftPath, draft)).status, 410);
+  assert.deepEqual(await (await request(draftPath, admin)).json(), runnableDraft);
+  assert.equal(
+    (
+      await putDraft(snapshotPath, {
+        ...snapshot,
+        draft: { ...runnableDraft, edges: [{ source: 'trigger', target: 'missing' }] },
+      })
+    ).status,
+    400,
+  );
+  const saved = await putDraft(snapshotPath, {
+    ...snapshot,
+    draft: {
+      ...runnableDraft,
+      nodes: runnableDraft.nodes.map((node) => ({ ...node, x: node.x + 16 })),
+    },
+  });
+  assert.equal(saved.status, 200);
+  const next = await saved.json();
+  assert.equal((await putDraft(snapshotPath, snapshot)).status, 409);
+  assert.deepEqual(await (await request(snapshotPath, admin)).json(), next);
   assert.equal((await request(runPath, token, {})).status, 401);
-  assert.equal((await request(runPath, admin, {})).status, 202);
+  const starts = await Promise.all([request(runPath, admin, {}), request(runPath, admin, {})]);
+  assert.deepEqual(
+    starts.map((response) => response.status),
+    [202, 202],
+  );
+  const [first, second] = await Promise.all(starts.map((response) => response.json()));
+  assert.deepEqual(first, second);
   server!.kill('SIGKILL');
   await server!.exited;
   await start();
@@ -275,20 +317,6 @@ try {
     assert.equal(run.output, 'Hi!');
     return true;
   });
-  assert.equal(await (await request(otherRunPath, admin)).json(), null);
-
-  const workflows = '/management/team-1/workflows';
-  command([process.execPath, '--no-env-file', join(workspace, 'migrate.ts')], env);
-  command([process.execPath, '--no-env-file', join(workspace, 'migrate.ts')], env);
-  const [imported] = (await (await request(workflows, admin)).json()) as { id: string }[];
-  assert.ok(imported.id);
-  const importedPath = `${workflows}/${imported.id}`;
-  assert.deepEqual(await (await request(`${importedPath}/draft`, admin)).json(), runnableDraft);
-  assert.equal(
-    ((await (await request(`${importedPath}/latest-run`, admin)).json()) as { output: string })
-      .output,
-    'Hi!',
-  );
   const copied = await request(workflows, admin, { name: 'Copy', copyFrom: imported.id });
   assert.equal(copied.status, 201);
   const copy = (await copied.json()) as { id: string; updatedAt: string };

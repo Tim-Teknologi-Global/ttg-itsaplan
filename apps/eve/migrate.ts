@@ -28,6 +28,7 @@ try {
     created_at timestamptz not null default now()
   )`;
   await sql`alter table eve.workflow add column if not exists updated_at timestamptz not null default now()`;
+  await sql`alter table eve.workflow add column if not exists draft_revision uuid not null default gen_random_uuid()`;
   await sql`create index if not exists workflow_tenant on eve.workflow (tenant, created_at, id)`;
   await sql`create table if not exists eve.workflow_run (
     id uuid primary key,

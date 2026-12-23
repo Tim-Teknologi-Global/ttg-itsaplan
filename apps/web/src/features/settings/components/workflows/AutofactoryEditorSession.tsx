@@ -6,7 +6,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import type { EveWorkflow, EveWorkflowDraft } from '@/lib/api/endpoints/eveWorkflowDraft';
+import type { EveWorkflow, EveWorkflowSnapshot } from '@/lib/api/endpoints/eveWorkflowDraft';
 import { useEveAgents } from '@/services/eveAgents.service';
 import {
   useEveWorkflowRun,
@@ -16,19 +16,23 @@ import {
 import AutofactoryWorkflowDialog from './AutofactoryWorkflowDialog';
 import AutofactoryRunPanel from './AutofactoryRunPanel';
 import AutofactoryWorkflowCanvas from './AutofactoryWorkflowCanvas';
-import { useAutofactoryGraph, workflowDraftKey } from './useAutofactoryGraph';
+import { useAutofactoryDraft } from './useAutofactoryDraft';
 
 export default function AutofactoryEditorSession({
   teamId,
   workflow,
   saved,
+  recoveryKey,
+  reload,
   save,
   rename,
   backHref,
 }: {
   teamId: number;
   workflow: EveWorkflow;
-  saved: EveWorkflowDraft;
+  saved: EveWorkflowSnapshot;
+  recoveryKey: string;
+  reload: () => Promise<EveWorkflowSnapshot | undefined>;
   save: ReturnType<typeof useEveWorkflowDraft>['save'];
   rename: ReturnType<typeof useEveWorkflows>['rename'];
   backHref: string;
@@ -36,18 +40,15 @@ export default function AutofactoryEditorSession({
   const t = useTranslations('sections.autofactory');
   const common = useTranslations('common');
   const { agents } = useEveAgents(teamId);
-  const graph = useAutofactoryGraph(saved);
+  const { graph, dirty, unsaved, conflict, retry, discard, discarding } = useAutofactoryDraft(
+    recoveryKey,
+    saved,
+    save,
+  );
   const { run, start } = useEveWorkflowRun(teamId, workflow.id);
   const [drawer, setDrawer] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const dirty = workflowDraftKey(graph.draft) !== workflowDraftKey(saved);
-  const { mutate, isPending, isError } = save;
-  const unsaved = dirty || isPending;
-  useEffect(() => {
-    if (!dirty || isPending || isError) return;
-    const timer = setTimeout(() => mutate(graph.draft), 750);
-    return () => clearTimeout(timer);
-  }, [dirty, isPending, isError, graph.draft, mutate]);
+  const { isPending, isError } = save;
   useEffect(() => {
     if (!unsaved) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -111,8 +112,8 @@ export default function AutofactoryEditorSession({
                   : 'saved',
           )}
         </span>
-        {isError && dirty && (
-          <Button size="sm" variant="outline" onClick={() => mutate(graph.draft)}>
+        {isError && dirty && !conflict && (
+          <Button size="sm" variant="outline" onClick={retry}>
             {common('save')}
           </Button>
         )}
@@ -155,6 +156,24 @@ export default function AutofactoryEditorSession({
           {t('testRun')}
         </Button>
       </header>
+      {conflict && (
+        <div
+          role="alert"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 text-sm"
+        >
+          <p>{t('draftConflict')}</p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={discarding}
+            onClick={() => {
+              if (window.confirm(t('discardRecoveredDraft'))) void discard(reload);
+            }}
+          >
+            {t('loadSavedDraft')}
+          </Button>
+        </div>
+      )}
       {!valid && (
         <p className="shrink-0 border-b px-4 py-1 text-xs text-muted-foreground">
           {t('testRunHint')}

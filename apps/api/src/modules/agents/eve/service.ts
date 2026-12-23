@@ -7,6 +7,7 @@ import type {
   EveWorkflow,
   EveWorkflowDraft,
   EveWorkflowRun,
+  EveWorkflowSnapshot,
 } from './model';
 
 async function send(
@@ -15,7 +16,7 @@ async function send(
   resource: string,
   body?:
     | typeof createEveAgentBody.static
-    | typeof EveWorkflowDraft.static
+    | typeof EveWorkflowSnapshot.static
     | { name: string; copyFrom?: string },
 ) {
   const url = process.env.EVE_URL;
@@ -30,6 +31,8 @@ async function send(
     timeoutMs: 10_000,
     maxBytes: 1_048_576,
   }).catch(() => null);
+  if (response?.status === 409)
+    throw new HttpError(409, 'The workflow draft changed. Reload the latest saved draft.');
   if (response?.status === 404) throw new HttpError(404, 'Autofactory workflow or agent not found');
   if (
     response?.status === 400 &&
@@ -75,16 +78,22 @@ export async function deleteWorkflow(teamId: number, id: string) {
 export async function getWorkflowDraft(
   teamId: number,
   id: string,
+): Promise<typeof EveWorkflowSnapshot.static> {
+  return (await send(teamId, 'GET', `workflows/${id}/draft`)).json();
+}
+
+export async function getLegacyWorkflowDraft(
+  teamId: number,
 ): Promise<typeof EveWorkflowDraft.static> {
-  return (await send(teamId, 'GET', id ? `workflows/${id}/draft` : 'workflow-draft')).json();
+  return (await send(teamId, 'GET', 'workflow-draft')).json();
 }
 
 export async function saveWorkflowDraft(
   teamId: number,
   id: string,
-  draft: typeof EveWorkflowDraft.static,
-) {
-  await send(teamId, 'PUT', id ? `workflows/${id}/draft` : 'workflow-draft', draft);
+  snapshot: typeof EveWorkflowSnapshot.static,
+): Promise<typeof EveWorkflowSnapshot.static> {
+  return (await send(teamId, 'PUT', `workflows/${id}/draft`, snapshot)).json();
 }
 
 export async function latestWorkflowRun(
@@ -102,13 +111,7 @@ export async function latestWorkflowRun(
 
 export async function startWorkflowRun(
   teamId: number,
-  workflowId?: string,
+  workflowId: string,
 ): Promise<typeof EveWorkflowRun.static> {
-  return (
-    await send(
-      teamId,
-      'POST',
-      workflowId ? `workflows/${workflowId}/latest-run` : 'workflow-runs/latest',
-    )
-  ).json();
+  return (await send(teamId, 'POST', `workflows/${workflowId}/latest-run`)).json();
 }

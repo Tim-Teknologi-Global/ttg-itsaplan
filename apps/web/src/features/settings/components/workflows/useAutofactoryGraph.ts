@@ -51,6 +51,11 @@ export function useAutofactoryGraph(initial: EveWorkflowDraft) {
   }
   return {
     draft,
+    replace(value: EveWorkflowDraft) {
+      setDraft(value);
+      setPast([]);
+      setFuture([]);
+    },
     change,
     onNodesChange,
     remove,

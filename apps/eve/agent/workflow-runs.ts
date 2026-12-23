@@ -23,15 +23,24 @@ export async function createWorkflowRun(
   tenant: string,
   agentId: string,
   draft: Parameters<typeof sql.json>[0],
-  workflowId: string | null,
+  workflowId: string,
 ) {
-  const id = crypto.randomUUID();
-  const [run] = await sql<
-    Run[]
-  >`insert into eve.workflow_run (id, tenant, agent_id, draft, workflow_id)
-    select ${id}, ${tenant}, id, ${sql.json(draft)}, ${workflowId} from eve.agent where tenant = ${tenant} and id::text = ${agentId}
-    returning id, created_at as "createdAt", status, output`;
-  return run;
+  return sql.begin(async (tx) => {
+    const [workflow] =
+      await tx`select id from eve.workflow where tenant = ${tenant} and id = ${workflowId} for update`;
+    if (!workflow) return { status: 404 } as const;
+    const [latest] = await tx<Run[]>`select id, created_at as "createdAt", status, output
+      from eve.workflow_run where tenant = ${tenant} and workflow_id = ${workflowId}
+      order by created_at desc, id desc limit 1`;
+    if (latest?.status === 'running') return { status: 200, run: latest } as const;
+    const [run] = await tx<
+      Run[]
+    >`insert into eve.workflow_run (id, tenant, agent_id, draft, workflow_id)
+      select ${crypto.randomUUID()}, ${tenant}, id, ${sql.json(draft)}, ${workflowId}
+      from eve.agent where tenant = ${tenant} and id::text = ${agentId}
+      returning id, created_at as "createdAt", status, output`;
+    return run ? ({ status: 202, run } as const) : ({ status: 400 } as const);
+  });
 }
 
 export async function latestWorkflowRun(tenant: string, workflowId: string | null) {

@@ -2,6 +2,7 @@ import { Elysia, t } from 'elysia';
 import { teamParams } from '#modules/teams/model';
 import { authContext } from '#shared/auth-context';
 import { guards } from '#shared/guards';
+import { HttpError } from '#shared/lib';
 import { noContent } from '#shared/http';
 import { commonErrors, errors } from '#shared/responses';
 import {
@@ -15,12 +16,14 @@ import {
   EveWorkflow,
   EveWorkflowDraft,
   EveWorkflowRun,
+  EveWorkflowSnapshot,
 } from './model';
 import {
   createEveAgent,
   createWorkflow,
   deleteWorkflow,
   getWorkflowDraft,
+  getLegacyWorkflowDraft,
   latestWorkflowRun,
   startWorkflowRun,
   listEveAgents,
@@ -86,21 +89,18 @@ export const eveRoutes = new Elysia({ name: 'eve-agents', detail: { tags: ['Eve 
     {
       teamOwner: true,
       params: workflowParams,
-      response: { 200: EveWorkflowDraft, ...failures },
+      response: { 200: EveWorkflowSnapshot, ...failures },
       detail: { summary: 'Read workflow draft' },
     },
   )
   .put(
     '/teams/:teamId/eve-workflows/:workflowId/draft',
-    async ({ membership, params, body }) => {
-      await saveWorkflowDraft(membership.teamId, params.workflowId, body);
-      return noContent();
-    },
+    ({ membership, params, body }) => saveWorkflowDraft(membership.teamId, params.workflowId, body),
     {
       teamOwner: true,
       params: workflowParams,
-      body: EveWorkflowDraft,
-      response: { 204: t.Void(), ...failures },
+      body: EveWorkflowSnapshot,
+      response: { 200: EveWorkflowSnapshot, ...failures, ...errors(409) },
       detail: { summary: 'Save workflow draft' },
     },
   )
@@ -140,21 +140,19 @@ export const eveRoutes = new Elysia({ name: 'eve-agents', detail: { tags: ['Eve 
   )
   .post(
     '/teams/:teamId/eve-workflow-run',
-    async ({ membership, set }) => {
-      const run = await startWorkflowRun(membership.teamId);
-      set.status = 202;
-      return run;
+    () => {
+      throw new HttpError(410, 'Open the named workflow to start a test run');
     },
     {
       teamOwner: true,
       params: teamParams,
-      response: { 202: EveWorkflowRun, ...failures },
-      detail: { summary: 'Test the saved Autofactory workflow draft' },
+      response: { ...failures, ...errors(410) },
+      detail: { summary: 'Reject legacy workflow test starts' },
     },
   )
   .get(
     '/teams/:teamId/eve-workflow-draft',
-    ({ membership }) => getWorkflowDraft(membership.teamId, ''),
+    ({ membership }) => getLegacyWorkflowDraft(membership.teamId),
     {
       teamOwner: true,
       params: teamParams,
@@ -164,16 +162,15 @@ export const eveRoutes = new Elysia({ name: 'eve-agents', detail: { tags: ['Eve 
   )
   .put(
     '/teams/:teamId/eve-workflow-draft',
-    async ({ membership, body }) => {
-      await saveWorkflowDraft(membership.teamId, '', body);
-      return noContent();
+    () => {
+      throw new HttpError(410, 'Open the named workflow to save its draft');
     },
     {
       teamOwner: true,
       params: teamParams,
       body: EveWorkflowDraft,
-      response: { 204: t.Void(), ...failures },
-      detail: { summary: 'Save the team Autofactory workflow draft' },
+      response: { ...failures, ...errors(410) },
+      detail: { summary: 'Reject legacy workflow draft saves' },
     },
   )
   .get('/teams/:teamId/eve-agents', ({ membership }) => listEveAgents(membership.teamId), {

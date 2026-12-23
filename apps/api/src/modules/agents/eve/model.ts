@@ -58,3 +58,8 @@ export const EveWorkflowDraft = t.Object({
   ),
   edges: t.Array(t.Object({ source: nodeId, target: nodeId }), { maxItems: 100 }),
 });
+
+export const EveWorkflowSnapshot = t.Object({
+  draft: EveWorkflowDraft,
+  revision: t.String({ format: 'uuid' }),
+});
