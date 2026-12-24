@@ -25,12 +25,13 @@ export interface JiraIssue {
     summary: string;
     description: string | null;
     duedate?: string | null;
+    security?: { id: string } | null;
     [field: `customfield_${number}`]: unknown;
     status: { name: string; statusCategory: { key: string } };
     priority?: { name: string } | null;
     reporter?: JiraPerson | null;
     assignee?: JiraPerson | null;
-    attachment: { id: string; filename: string; size: number }[];
+    attachment: { id: string; filename: string; size: number; mimeType?: string }[];
   };
 }
 
@@ -38,19 +39,23 @@ export interface JiraComment {
   author?: JiraPerson;
   created: string;
   body: string;
+  updated?: string;
+  visibility?: unknown;
 }
 
 export interface JiraWorklog {
   author?: JiraPerson;
   started: string;
   timeSpentSeconds: number;
+  created?: string;
+  visibility?: unknown;
   comment?: string;
 }
 
 export interface JiraChange {
   author?: JiraPerson;
   created: string;
-  items: { field: string; fromString: string | null; toString: string | null }[];
+  items: { field: string; fieldId?: string; fromString: string | null; toString: string | null }[];
 }
 
 interface Team {
@@ -87,6 +92,17 @@ export function env(name: string) {
   return value;
 }
 
+let jiraPausedUntil = 0;
+
+export function retryDelay(retryAfter: string | null, attempt: number, now = Date.now()) {
+  if (retryAfter?.trim()) {
+    const seconds = Number(retryAfter);
+    const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - now;
+    if (Number.isFinite(ms)) return Math.max(1000, ms);
+  }
+  return 1000 * 2 ** attempt;
+}
+
 // Jira v2 returns description and comment text instead of Atlassian document trees.
 export async function jira(path: string, maxBytes = 16 * 1024 * 1024, version = 2) {
   const site = env('JIRA_BASE_URL').replace(/\/$/, '');
@@ -94,15 +110,28 @@ export async function jira(path: string, maxBytes = 16 * 1024 * 1024, version = 
     throw new Error('Expected https://your-site.atlassian.net');
   }
   const credentials = Buffer.from(`${env('JIRA_EMAIL')}:${env('JIRA_API_TOKEN')}`);
-  const response = await pinnedFetch(`${site}/rest/api/${version}/${path}`, {
-    publicOnly: true,
-    headers: { Authorization: `Basic ${credentials.toString('base64')}` },
-    timeoutMs: 60000,
-    maxBytes,
-  });
-  if (response.status !== 200)
+  for (let attempt = 0; ; attempt++) {
+    while (jiraPausedUntil > Date.now()) {
+      await Bun.sleep(Math.min(60_000, jiraPausedUntil - Date.now()));
+    }
+    const response = await pinnedFetch(`${site}/rest/api/${version}/${path}`, {
+      publicOnly: true,
+      headers: { Authorization: `Basic ${credentials.toString('base64')}` },
+      timeoutMs: 60000,
+      maxBytes,
+    });
+    if (response.status === 200) return response;
+    if (response.status === 429 && attempt < 4) {
+      const delay = retryDelay(response.headers.get('Retry-After'), attempt);
+      const until = Date.now() + delay;
+      if (until > jiraPausedUntil) {
+        jiraPausedUntil = until;
+        console.warn(`Jira rate limit: pausing requests for ${Math.ceil(delay / 1000)}s`);
+      }
+      continue;
+    }
     throw new Error(`Jira ${path.split('?')[0]}: HTTP ${response.status}`);
-  return response;
+  }
 }
 
 export async function findStartField() {
@@ -128,7 +157,7 @@ export async function search(startField?: `customfield_${number}`, queryText = j
   const issues: JiraIssue[] = [];
   const query = new URLSearchParams({
     jql: queryText,
-    fields: `project,summary,description,status,priority,reporter,assignee,attachment,duedate${startField ? `,${startField}` : ''}`,
+    fields: `project,summary,description,status,priority,reporter,assignee,attachment,duedate,security${startField ? `,${startField}` : ''}`,
     maxResults: '50',
   });
   for (;;) {
@@ -171,7 +200,7 @@ export function planner<T>(path: string, data?: object, method = data ? 'POST' :
   return plannerRequest<T>(localApiOrigin(env('API_URL')), path, method, data);
 }
 
-async function plannerRequest<T>(
+export async function plannerRequest<T>(
   origin: string,
   path: string,
   method: string,
@@ -188,7 +217,11 @@ async function plannerRequest<T>(
     redirect: 'error',
     signal: AbortSignal.timeout(60_000),
   });
-  if (!response.ok) throw new Error(`It's a Plan ${path}: HTTP ${response.status}`);
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+    const detail = typeof body?.error === 'string' ? `: ${body.error.slice(0, 500)}` : '';
+    throw new Error(`It's a Plan ${path}: HTTP ${response.status}${detail}`);
+  }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -230,32 +263,66 @@ export function worklogInput(log: JiraWorklog) {
   };
 }
 
-export async function copyDetails(issue: JiraIssue, targetId: number, description: string) {
-  const path = `/issues/${targetId}`;
+export async function downloadJiraFile(file: JiraIssue['fields']['attachment'][number]) {
+  const response = await jira(`attachment/content/${file.id}?redirect=false`, file.size);
+  const blob = await response.blob();
+  if (blob.size !== file.size) throw new Error(`Incomplete attachment ${file.id}`);
+  return blob;
+}
+
+export type JiraFile = JiraIssue['fields']['attachment'][number];
+
+export async function uploadIssueFiles(
+  issue: JiraIssue,
+  path: string,
+  request = planner,
+  read: (file: JiraFile) => Promise<Blob> = downloadJiraFile,
+  onError?: (file: JiraFile, error: unknown) => Promise<void>,
+) {
   const files = new Map<string, string>();
   for (const file of issue.fields.attachment) {
-    const response = await jira(`attachment/content/${file.id}?redirect=false`, file.size);
-    const blob = await response.blob();
-    if (blob.size !== file.size) throw new Error(`Incomplete attachment ${file.id}`);
-    const form = new FormData();
-    form.append('file', blob, file.filename);
-    const { url } = await planner<{ url: string }>(`${path}/attachments`, form);
-    if (!files.has(file.filename)) files.set(file.filename, `/media${url}`);
+    try {
+      const form = new FormData();
+      const blob = await read(file);
+      form.append('file', blob, file.filename);
+      const { url } = await request<{ url: string }>(`${path}/attachments`, form);
+      if (!files.has(file.filename)) files.set(file.filename, `/media${url}`);
+    } catch (error) {
+      if (onError) {
+        await onError(file, error);
+        continue;
+      }
+      throw new Error(
+        `${issue.key}: attachment ${JSON.stringify(file.filename)} (${file.mimeType || 'application/octet-stream'}, ${file.size} bytes): ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
   }
+  return files;
+}
+
+export async function copyDetails(
+  issue: JiraIssue,
+  targetId: number,
+  description: string,
+  request = planner,
+) {
+  const path = `/issues/${targetId}`;
+  const files = await uploadIssueFiles(issue, path, request);
   const resolved = inlineImages(description, files);
-  if (resolved !== description) await planner(path, { description: resolved }, 'PATCH');
+  if (resolved !== description) await request(path, { description: resolved }, 'PATCH');
 
   let comments = 0;
   let worklogs = 0;
   let changes = 0;
   for await (const comment of jiraRows<JiraComment>(`issue/${issue.id}/comment`, 'comments')) {
-    await planner(`${path}/comments`, {
+    await request(`${path}/comments`, {
       body: `${comment.author?.displayName ?? 'Jira user'} (${comment.created})\n\n${inlineImages(comment.body, files)}`,
     });
     comments++;
   }
   for await (const log of jiraRows<JiraWorklog>(`issue/${issue.id}/worklog`, 'worklogs')) {
-    await planner(`${path}/worklogs`, worklogInput(log));
+    await request(`${path}/worklogs`, worklogInput(log));
     worklogs++;
   }
   for await (const change of jiraRows<JiraChange>(`issue/${issue.id}/changelog`, 'values', 3)) {
@@ -267,7 +334,7 @@ export async function copyDetails(issue: JiraIssue, targetId: number, descriptio
     const text = details.join('\n');
     const chunkSize = 50_000 - header.length;
     for (let offset = 0; offset < Math.max(1, text.length); offset += chunkSize) {
-      await planner(`${path}/comments`, { body: header + text.slice(offset, offset + chunkSize) });
+      await request(`${path}/comments`, { body: header + text.slice(offset, offset + chunkSize) });
     }
     changes++;
   }
@@ -382,20 +449,25 @@ async function main() {
   console.log(`Imported ${projects.size} projects and ${issues.length} issues`);
 }
 
-export async function createImportProject(teamProjects: string, key: string, name: string) {
-  const { ref } = await planner<{ ref: string }>(teamProjects, { key, name });
+export async function createImportProject(
+  teamProjects: string,
+  key: string,
+  name: string,
+  request = planner,
+) {
+  const { id, ref } = await request<{ id: number; ref: string }>(teamProjects, { key, name });
   const path = `/projects/${encodeURIComponent(ref)}`;
-  const { columns, assignees, project } = await planner<{
+  const { columns, assignees, project } = await request<{
     columns: Column[];
     assignees: { userId: string; canAssign: boolean; kind: string }[];
     project: { pointsEstimateEnabled: boolean; timeEstimateEnabled: boolean };
   }>(path);
-  await planner(
+  await request(
     `${path}/settings/estimates`,
     { points: project.pointsEstimateEnabled, time: project.timeEstimateEnabled, logging: true },
     'PATCH',
   );
-  return { path, ref, columns, assignees };
+  return { id, path, ref, columns, assignees };
 }
 
 if (import.meta.main) await main();

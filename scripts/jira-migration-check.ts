@@ -1,4 +1,5 @@
 import {
+  jiraProjectKeys,
   localMatch,
   localUsers,
   migrationJql,
@@ -16,7 +17,7 @@ import {
   type JiraWorklog,
 } from './jira-poc.ts';
 
-const projectKeys = new Set(['AICHAT', 'GEN', 'IAP', 'INFO', 'IP2', 'IUPS', 'IWR', 'TUR', 'VI']);
+const projectKeys = new Set(jiraProjectKeys);
 
 interface RoleActor {
   type: string;

@@ -7,6 +7,7 @@ import {
   projectsToReplace,
   readApiOrigin,
   selectTeam,
+  uploadIssueFiles,
   verifyEmail,
   worklogInput,
 } from './jira-poc.ts';
@@ -26,6 +27,30 @@ const issue = {
     status: { name: 'Closed', statusCategory: { key: 'done' } },
   },
 };
+
+test('reports a refused attachment and still uploads the next file', async () => {
+  const files = [
+    { id: '1', filename: 'large.mp4', size: 10 },
+    { id: '2', filename: 'small.png', size: 1 },
+  ];
+  const source = { ...issue, fields: { ...issue.fields, attachment: files } };
+  const failed: string[] = [];
+  const uploaded = await uploadIssueFiles(
+    source,
+    '/issues/1',
+    async <T>(_path: string, data?: object) => {
+      const file = data instanceof FormData ? data.get('file') : null;
+      if (!(file instanceof File) || file.name === 'large.mp4') throw new Error('HTTP 413');
+      return { url: '/attachments/abc/raw' } as T;
+    },
+    async () => new Blob(['a']),
+    async (file, error) => {
+      failed.push(`${file.id}: ${String(error)}`);
+    },
+  );
+  expect(failed).toEqual(['1: Error: HTTP 413']);
+  expect([...uploaded]).toEqual([['small.png', '/media/attachments/abc/raw']]);
+});
 
 test('maps Jira Done by category, regardless of the workflow status name', () => {
   const columns = [{ id: 3, stateType: 'completed' }];

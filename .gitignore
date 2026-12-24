@@ -17,6 +17,7 @@ build
 .env.local
 .env.*.local
 .env.test
+jira-attachment-errors-*.jsonl
 
 # logs
 *.log

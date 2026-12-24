@@ -1,14 +1,8 @@
-import {
-  env,
-  jira,
-  planner,
-  plannerRead,
-  selectTeam,
-  verifyEmail,
-  type JiraPerson,
-} from './jira-poc.ts';
+import { env, jira, planner, plannerRead, verifyEmail, type JiraPerson } from './jira-poc.ts';
 
-export const migrationJql = 'updated >= -14d ORDER BY updated DESC, key ASC';
+export const jiraProjectKeys = ['AICHAT', 'GEN', 'IAP', 'INFO', 'IP2', 'IUPS', 'IWR', 'TUR', 'VI'];
+export const migrationDays = 7;
+export const migrationJql = `updated >= -${migrationDays}d ORDER BY updated DESC, key ASC`;
 
 export interface LocalUser {
   id: string;
@@ -42,12 +36,15 @@ export async function localUsers(read = plannerRead) {
   return Array.fromAsync(plannerRows<LocalUser>('/god/users', 'human', read));
 }
 
-export async function destination() {
-  const ref = env('JIRA_POC_TEAM');
-  const users = await localUsers(planner);
-  const team = selectTeam(await planner<Parameters<typeof selectTeam>[0]>('/teams'), ref);
+export async function destination(request: typeof planner) {
+  const users = await localUsers(request);
+  const teams = await request<{ id: number; name: string; ref: string; role: string }[]>('/teams');
+  const team = teams.find(({ id, name }) => id === 1 && name === 'TTG');
+  if (!team || !['owner', 'manager'].includes(team.role)) {
+    throw new Error('The API key owner must own or manage TTG (#1)');
+  }
   const members = await Array.fromAsync(
-    plannerRows<{ userId: string }>(`/teams/${team.id}/members`, 'human', planner),
+    plannerRows<{ userId: string }>(`/teams/${team.id}/members`, 'human', request),
   );
   return { team, users, teamMemberIds: new Set(members.map(({ userId }) => userId)) };
 }
