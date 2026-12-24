@@ -1,41 +1,26 @@
-import { S3Client } from 'bun';
-import { env } from './jira-poc.ts';
+import { listObjects } from '../packages/storage/src/index.ts';
 
 async function main() {
-  const client = new S3Client({
-    endpoint: env('S3_ENDPOINT'),
-    bucket: env('S3_BUCKET'),
-    region: process.env.S3_REGION || 'us-east-1',
-    accessKeyId: env('S3_ACCESS_KEY_ID'),
-    secretAccessKey: env('S3_SECRET_ACCESS_KEY'),
-    virtualHostedStyle: process.env.S3_FORCE_PATH_STYLE === 'false',
-  });
   type Entry = { key: string; timestamp: number };
   const latest: Entry[] = [];
   let oldest: Entry | undefined;
-  let token: string | undefined;
   let count = 0;
   let undated = 0;
-  do {
-    const page = await client.list({ continuationToken: token });
-    for (const object of page.contents ?? []) {
-      count++;
-      const timestamp = Date.parse(object.lastModified ?? '');
-      if (!object.key || !Number.isFinite(timestamp)) {
-        undated++;
-        continue;
-      }
-      const entry = { key: object.key, timestamp };
-      if (!oldest || timestamp < oldest.timestamp) oldest = entry;
-      if (latest.length < 50 || timestamp > latest[49].timestamp) {
-        latest.push(entry);
-        latest.sort((a, b) => b.timestamp - a.timestamp);
-        if (latest.length > 50) latest.pop();
-      }
+  for await (const object of listObjects()) {
+    count++;
+    const timestamp = object.LastModified?.getTime() ?? NaN;
+    if (!object.Key || !Number.isFinite(timestamp)) {
+      undated++;
+      continue;
     }
-    token = page.nextContinuationToken;
-    if (page.isTruncated && !token) throw new Error('Incomplete bucket listing');
-  } while (token);
+    const entry = { key: object.Key, timestamp };
+    if (!oldest || timestamp < oldest.timestamp) oldest = entry;
+    if (latest.length < 50 || timestamp > latest[49].timestamp) {
+      latest.push(entry);
+      latest.sort((a, b) => b.timestamp - a.timestamp);
+      if (latest.length > 50) latest.pop();
+    }
+  }
 
   const describe = (entry: Entry) =>
     `${JSON.stringify(entry.key)} — ${new Date(entry.timestamp).toISOString()}`;

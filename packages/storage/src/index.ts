@@ -4,6 +4,9 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  ListObjectsV2Command,
+  ListObjectVersionsCommand,
+  GetBucketVersioningCommand,
 } from '@aws-sdk/client-s3';
 
 // S3-compatible object store (RustFS in the Compose stacks) for attachments — api's issue/chat/document/
@@ -52,6 +55,19 @@ function getClient(): { client: S3Client; bucket: string } {
   return cached;
 }
 
+export async function* listObjects(prefix?: string) {
+  const { client, bucket } = getClient();
+  let token: string | undefined;
+  do {
+    const page = await client.send(
+      new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }),
+    );
+    yield* page.Contents ?? [];
+    token = page.NextContinuationToken;
+    if (page.IsTruncated && !token) throw new Error('Incomplete bucket listing');
+  } while (token);
+}
+
 export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
   const { client, bucket } = getClient();
   await client.send(
@@ -82,9 +98,42 @@ export async function getObjectText(key: string): Promise<string> {
   return new Response(body).text();
 }
 
-export async function deleteObject(key: string): Promise<void> {
+export async function* listObjectVersions(prefix?: string) {
   const { client, bucket } = getClient();
-  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+  const { Status } = await client.send(new GetBucketVersioningCommand({ Bucket: bucket }));
+  if (!Status) {
+    for await (const { Key } of listObjects(prefix)) {
+      if (!Key) throw new Error('S3 returned an object without a key');
+      yield { key: Key };
+    }
+    return;
+  }
+
+  let keyMarker: string | undefined;
+  let versionMarker: string | undefined;
+  do {
+    const page = await client.send(
+      new ListObjectVersionsCommand({
+        Bucket: bucket,
+        Prefix: prefix,
+        KeyMarker: keyMarker,
+        VersionIdMarker: versionMarker,
+      }),
+    );
+    for (const entry of [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]) {
+      if (!entry.Key || !entry.VersionId) throw new Error('Incomplete S3 version entry');
+      yield { key: entry.Key, versionId: entry.VersionId };
+    }
+    if (!page.IsTruncated) return;
+    if (!page.NextKeyMarker) throw new Error('Incomplete S3 version listing');
+    keyMarker = page.NextKeyMarker;
+    versionMarker = page.NextVersionIdMarker;
+  } while (keyMarker);
+}
+
+export async function deleteObject(key: string, versionId?: string): Promise<void> {
+  const { client, bucket } = getClient();
+  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key, VersionId: versionId }));
 }
 
 // Deletes several objects, best-effort (a failed delete only orphans bytes).

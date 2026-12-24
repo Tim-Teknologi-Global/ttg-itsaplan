@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   hostedMigrationOrigin,
   importBatch,
+  invalidDueDate,
   migrationQuery,
   projectMembers,
 } from './jira-migrate.ts';
@@ -9,6 +10,13 @@ import { localMatch } from './jira-migration-common.ts';
 import { projectsToReplace, retryDelay } from './jira-poc.ts';
 import { accountOverrides } from './jira-account-map.ts';
 import { historyAction } from './jira-migration-db.ts';
+
+test('omits only due dates earlier than a known start date', () => {
+  expect(invalidDueDate('2026-12-18', '2026-12-17')).toBe(true);
+  expect(invalidDueDate('2026-12-18', '2026-12-18')).toBe(false);
+  expect(invalidDueDate('2026-12-18', '2026-12-19')).toBe(false);
+  expect(invalidDueDate(undefined, '2026-12-17')).toBe(false);
+});
 
 test('full migration removes the date filter but keeps the selected projects', () => {
   const scope = 'project IN (AICHAT, GEN, IAP, INFO, IP2, IUPS, IWR, TUR, VI)';

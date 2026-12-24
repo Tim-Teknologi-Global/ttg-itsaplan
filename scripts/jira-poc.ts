@@ -200,6 +200,15 @@ export function planner<T>(path: string, data?: object, method = data ? 'POST' :
   return plannerRequest<T>(localApiOrigin(env('API_URL')), path, method, data);
 }
 
+export class PlannerHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export async function plannerRequest<T>(
   origin: string,
   path: string,
@@ -220,7 +229,10 @@ export async function plannerRequest<T>(
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
     const detail = typeof body?.error === 'string' ? `: ${body.error.slice(0, 500)}` : '';
-    throw new Error(`It's a Plan ${path}: HTTP ${response.status}${detail}`);
+    throw new PlannerHttpError(
+      response.status,
+      `It's a Plan ${path}: HTTP ${response.status}${detail}`,
+    );
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
