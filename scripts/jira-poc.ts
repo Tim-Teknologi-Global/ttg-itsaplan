@@ -209,33 +209,52 @@ export class PlannerHttpError extends Error {
   }
 }
 
+let plannerPausedUntil = 0;
+
 export async function plannerRequest<T>(
   origin: string,
   path: string,
   method: string,
   data?: object,
+  timeoutMs = 60_000,
 ): Promise<T> {
   const headers = new Headers({ 'x-api-key': env('ITSAPLAN_API_KEY') });
   if (data && !(data instanceof FormData)) headers.set('Content-Type', 'application/json');
   const url = new URL(path, origin);
   if (url.origin !== origin) throw new Error('Request must stay on API_URL origin');
-  const response = await fetch(url, {
-    method,
-    headers,
-    body: data instanceof FormData ? data : JSON.stringify(data),
-    redirect: 'error',
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
-    const detail = typeof body?.error === 'string' ? `: ${body.error.slice(0, 500)}` : '';
-    throw new PlannerHttpError(
-      response.status,
-      `It's a Plan ${path}: HTTP ${response.status}${detail}`,
-    );
+  for (let attempt = 0; ; attempt++) {
+    while (plannerPausedUntil > Date.now()) {
+      await Bun.sleep(Math.min(60_000, plannerPausedUntil - Date.now()));
+    }
+    const response = await fetch(url, {
+      method,
+      headers,
+      body: data instanceof FormData ? data : JSON.stringify(data),
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const retryAfter = response.headers.get('Retry-After');
+    if (response.status === 429 && attempt < 4) {
+      const delay = retryDelay(retryAfter, attempt);
+      const until = Date.now() + delay;
+      if (until > plannerPausedUntil) {
+        plannerPausedUntil = until;
+        console.warn(`It's a Plan rate limit: pausing requests for ${Math.ceil(delay / 1000)}s`);
+      }
+      await response.body?.cancel();
+      continue;
+    }
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      const detail = typeof body?.error === 'string' ? `: ${body.error.slice(0, 500)}` : '';
+      throw new PlannerHttpError(
+        response.status,
+        `It's a Plan ${path}: HTTP ${response.status}${detail}`,
+      );
+    }
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
   }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
 }
 
 export async function* jiraRows<T>(path: string, key: string, version = 2, extra = '') {

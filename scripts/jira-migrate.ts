@@ -16,6 +16,7 @@ import {
   groupIssues,
   inlineImages,
   issueInput,
+  localApiOrigin,
   plannerRequest,
   projectsToReplace,
   search,
@@ -27,12 +28,17 @@ import {
 import { writeIssueDetails } from './jira-migration-db.ts';
 import { stagedDetails, stagedFile, stageIssue, withJiraStage } from './jira-stage.ts';
 
-export function hostedMigrationOrigin(value: string) {
+export function migrationOrigin(value: string) {
   const url = new URL(value);
-  if (url.href !== 'https://api-itsaplan.backstage.my.id/') {
-    throw new Error('Set API_URL to https://api-itsaplan.backstage.my.id for the TTG migration');
+  if (url.href === 'https://api-itsaplan.backstage.my.id/') return url.origin;
+  if (url.href === `${url.origin}/`) {
+    try {
+      return localApiOrigin(value);
+    } catch {
+      // Only the known hosted API and a loopback API are migration targets.
+    }
   }
-  return url.origin;
+  throw new Error('Set API_URL to a loopback origin or https://api-itsaplan.backstage.my.id');
 }
 
 export function projectMembers(
@@ -100,7 +106,13 @@ async function main() {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 20) {
     throw new Error('JIRA_MIGRATION_CONCURRENCY must be an integer from 1 to 20');
   }
-  const origin = hostedMigrationOrigin(env('API_URL'));
+  const origin = migrationOrigin(env('API_URL'));
+  const uploadUrl = process.env.JIRA_UPLOAD_API_URL?.trim();
+  const uploadOrigin = uploadUrl ? localApiOrigin(uploadUrl) : origin;
+  const uploadRequest = <T>(path: string, data?: object) => {
+    if (mode !== '--apply') throw new Error('Preflight is read-only');
+    return plannerRequest<T>(uploadOrigin, path, 'POST', data, 30 * 60_000);
+  };
   const request = <T>(path: string, data?: object, method = data ? 'POST' : 'GET') => {
     if (mode !== '--apply' && method !== 'GET') throw new Error('Preflight is read-only');
     return plannerRequest<T>(origin, path, method, data);
@@ -108,6 +120,38 @@ async function main() {
   const overrides = accountOverrides(jiraAccountsByEmail);
   await verifyJiraAccount();
   const { team, users, teamMemberIds } = await destination(request);
+  const teamProjects = `/teams/${team.id}/projects`;
+  type ProjectOption = { id: number; key: string; name: string };
+  const existing = await request<ProjectOption[]>(`${teamProjects}/options`);
+  if (uploadOrigin !== origin) {
+    const me = '/me';
+    type Account = { user?: { id: string; email: string } };
+    const hosted = await request<Account>(me);
+    const local = await plannerRequest<Account>(uploadOrigin, me, 'GET');
+    if (
+      !hosted.user ||
+      hosted.user.id !== local.user?.id ||
+      hosted.user.email !== local.user.email
+    ) {
+      throw new Error('Local upload API does not recognize the same account as API_URL');
+    }
+    const localProjects = await plannerRequest<ProjectOption[]>(
+      uploadOrigin,
+      `${teamProjects}/options`,
+      'GET',
+    );
+    const localById = new Map(localProjects.map((project) => [project.id, project]));
+    if (
+      localProjects.length !== existing.length ||
+      existing.some(({ id, key, name }) => {
+        const project = localById.get(id);
+        return project?.key !== key || project.name !== name;
+      })
+    ) {
+      throw new Error('Local upload API does not match the TTG project list from API_URL');
+    }
+  }
+  console.log(`Migration API: ${origin}; attachments: ${uploadOrigin}`);
   const startField = await findStartField();
   if (!startField) console.log('No Jira Start date field found; start dates will be omitted');
   const issues = await search(startField, migrationQuery(all));
@@ -184,10 +228,6 @@ async function main() {
       console.log(`Mapping target unavailable for assignment in TTG: ${emailAddress}`);
     }
   }
-  const teamProjects = `/teams/${team.id}/projects`;
-  const existing = await request<{ id: number; key: string; name: string }[]>(
-    `${teamProjects}/options`,
-  );
   const targets = projectsToReplace(projects, existing, flags.includes('--replace'));
   if (targets.length && team.role !== 'owner')
     throw new Error('Only a team owner can replace projects');
@@ -322,7 +362,7 @@ async function main() {
           ),
       )
     ) {
-      throw new Error('DATABASE_URL does not match the hosted API account, team and projects');
+      throw new Error('DATABASE_URL does not match the account, team and projects from API_URL');
     }
     const authorId = (person?: JiraPerson) =>
       person ? localMatch(person, users, overrides)?.id : undefined;
@@ -405,10 +445,24 @@ async function main() {
             );
           }
           const issuePath = `/issues/${created.id}`;
+          if (uploadOrigin !== origin && issue.fields.attachment.length) {
+            const localIssue = await plannerRequest<{
+              id: number;
+              projectId: number;
+              title: string;
+            }>(uploadOrigin, issuePath, 'GET');
+            if (
+              localIssue.id !== created.id ||
+              localIssue.projectId !== projectId ||
+              localIssue.title !== input.title
+            ) {
+              throw new Error(`Local upload API does not match destination issue #${created.id}`);
+            }
+          }
           const files = await uploadIssueFiles(
             issue,
             issuePath,
-            request,
+            uploadRequest,
             async (file) => Bun.file(stagedFile(dir, issue, file.id), { type: file.mimeType }),
             skipAttachments
               ? (file, error) => recordFailure(issue.key, file, 'upload', error, created.id)

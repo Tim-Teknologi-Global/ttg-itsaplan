@@ -4,14 +4,15 @@ import { env } from './jira-poc.ts';
 async function main() {
   const bucket = env('S3_BUCKET');
   const endpoint = new URL(env('S3_ENDPOINT')).origin;
-  const [projectId, flag, confirmation, ...extra] = Bun.argv.slice(2);
+  const [scope, flag, confirmation, ...extra] = Bun.argv.slice(2);
   const apply = flag === '--apply' && confirmation === bucket && !extra.length;
-  if (!/^[1-9]\d*$/.test(projectId ?? '') || (flag !== undefined && !apply)) {
+  const all = scope === '--all-projects';
+  if ((!all && !/^[1-9]\d*$/.test(scope ?? '')) || (flag !== undefined && !apply)) {
     throw new Error(
-      'Usage: bun run scripts/jira-clean-s3.ts <project-id> [--apply <exact-S3_BUCKET>]',
+      'Usage: bun run scripts/jira-clean-s3.ts <project-id | --all-projects> [--apply <exact-S3_BUCKET>]',
     );
   }
-  const prefix = `projects/${projectId}/`;
+  const prefix = all ? 'projects/' : `projects/${scope}/`;
 
   console.log(
     `${apply ? 'Deleting' : 'Preview'} ${prefix} in bucket ${JSON.stringify(bucket)} at ${endpoint}`,

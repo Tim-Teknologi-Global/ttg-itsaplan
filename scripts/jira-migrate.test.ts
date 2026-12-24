@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
-  hostedMigrationOrigin,
+  migrationOrigin,
   importBatch,
   invalidDueDate,
   migrationQuery,
@@ -69,11 +69,13 @@ test('honors Retry-After seconds and dates with exponential fallback', () => {
   expect(retryDelay(null, 3)).toBe(8_000);
 });
 
-test('accepts only the confirmed hosted TTG API for migration', () => {
+test('accepts only loopback and the confirmed hosted TTG API for migration', () => {
   const origin = 'https://api-itsaplan.backstage.my.id';
-  expect(hostedMigrationOrigin(`${origin}/`)).toBe(origin);
-  expect(() => hostedMigrationOrigin('http://api-itsaplan.backstage.my.id')).toThrow('API_URL');
-  expect(() => hostedMigrationOrigin(`${origin}.example.com`)).toThrow('API_URL');
+  expect(migrationOrigin(`${origin}/`)).toBe(origin);
+  expect(migrationOrigin('http://127.0.0.1:3000')).toBe('http://127.0.0.1:3000');
+  expect(() => migrationOrigin('http://api-itsaplan.backstage.my.id')).toThrow('API_URL');
+  expect(() => migrationOrigin(`${origin}.example.com`)).toThrow('API_URL');
+  expect(() => migrationOrigin('http://localhost:3000/api')).toThrow('API_URL');
 });
 
 test('supports multiple Jira accounts for one email and rejects duplicate IDs', () => {
