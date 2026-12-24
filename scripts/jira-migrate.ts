@@ -1,0 +1,369 @@
+import { open } from 'node:fs/promises';
+import { accountOverrides, jiraAccountsByEmail } from './jira-account-map.ts';
+import {
+  destination,
+  jiraProjectKeys,
+  localMatch,
+  migrationDays,
+  migrationJql,
+  verifyJiraAccount,
+  type LocalUser,
+} from './jira-migration-common.ts';
+import {
+  createImportProject,
+  env,
+  findStartField,
+  groupIssues,
+  inlineImages,
+  issueInput,
+  plannerRequest,
+  projectsToReplace,
+  search,
+  uploadIssueFiles,
+  type JiraFile,
+  type JiraPerson,
+} from './jira-poc.ts';
+import { writeIssueDetails } from './jira-migration-db.ts';
+import { stagedDetails, stagedFile, stageIssue, withJiraStage } from './jira-stage.ts';
+
+export function hostedMigrationOrigin(value: string) {
+  const url = new URL(value);
+  if (url.href !== 'https://api-itsaplan.backstage.my.id/') {
+    throw new Error('Set API_URL to https://api-itsaplan.backstage.my.id for the TTG migration');
+  }
+  return url.origin;
+}
+
+export function projectMembers(
+  issues: { key: string }[],
+  matches: ReadonlyMap<string, LocalUser | null>,
+) {
+  const members = new Map<string, LocalUser>();
+  for (const issue of issues) {
+    const user = matches.get(issue.key);
+    if (user) members.set(user.id, user);
+  }
+  return [...members.values()];
+}
+
+export async function importBatch<T>(
+  items: T[],
+  concurrency: number,
+  run: (item: T) => Promise<void>,
+) {
+  let next = 0;
+  let stopped = false;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (!stopped && next < items.length) {
+      try {
+        await run(items[next++]);
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    }
+  });
+  const results = await Promise.allSettled(workers);
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure) throw failure.reason as unknown;
+}
+
+export function migrationQuery(all: boolean) {
+  const scope = `project IN (${jiraProjectKeys.join(', ')})`;
+  return all ? `${scope} ORDER BY updated DESC, key ASC` : `${scope} AND ${migrationJql}`;
+}
+
+async function main() {
+  const [mode = '--check', ...flags] = Bun.argv.slice(2);
+  if (
+    !['--check', '--apply'].includes(mode) ||
+    flags.some((flag) => !['--replace', '--all', '--skip-attachment-errors'].includes(flag)) ||
+    new Set(flags).size !== flags.length
+  ) {
+    throw new Error(
+      'Usage: bun run scripts/jira-migrate.ts [--check | --apply] [--all] [--replace] [--skip-attachment-errors]',
+    );
+  }
+  const all = flags.includes('--all');
+  const skipAttachments = flags.includes('--skip-attachment-errors');
+  const blocked = new Map<JiraFile, string>();
+  const concurrency = Number(process.env.JIRA_MIGRATION_CONCURRENCY?.trim() || '5');
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 20) {
+    throw new Error('JIRA_MIGRATION_CONCURRENCY must be an integer from 1 to 20');
+  }
+  const origin = hostedMigrationOrigin(env('API_URL'));
+  const request = <T>(path: string, data?: object, method = data ? 'POST' : 'GET') => {
+    if (mode !== '--apply' && method !== 'GET') throw new Error('Preflight is read-only');
+    return plannerRequest<T>(origin, path, method, data);
+  };
+  const overrides = accountOverrides(jiraAccountsByEmail);
+  await verifyJiraAccount();
+  const { team, users, teamMemberIds } = await destination(request);
+  const startField = await findStartField();
+  if (!startField) console.log('No Jira Start date field found; start dates will be omitted');
+  const issues = await search(startField, migrationQuery(all));
+  const secured = issues.filter((issue) => issue.fields.security);
+  if (secured.length) {
+    throw new Error(
+      `Cannot preserve Jira issue security for: ${secured.map(({ key }) => key).join(', ')}`,
+    );
+  }
+  if (issues.length) {
+    const storage = await request<{ maxAttachmentMb: number; attachmentMimeTypes: string[] }>(
+      '/god/storage-settings',
+    );
+    const allowedTypes = storage.attachmentMimeTypes;
+    const problems: string[] = [];
+    const missingTypes = new Set<string>();
+    let largestBytes = 0;
+    for (const issue of issues) {
+      for (const file of issue.fields.attachment) {
+        const type = (file.mimeType || 'application/octet-stream')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+        const allowed =
+          /^[\w.+-]+\/[\w.+-]+$/.test(type) &&
+          (!allowedTypes.length ||
+            allowedTypes.some((pattern) =>
+              pattern.endsWith('/*') ? type.startsWith(pattern.slice(0, -1)) : type === pattern,
+            ));
+        largestBytes = Math.max(largestBytes, file.size);
+        const reasons: string[] = [];
+        if (!file.size) reasons.push('empty file');
+        if (file.size > storage.maxAttachmentMb * 1024 ** 2) {
+          reasons.push(
+            `${(file.size / 1024 ** 2).toFixed(2)} MiB exceeds ${storage.maxAttachmentMb} MB`,
+          );
+        }
+        if (!allowed) {
+          missingTypes.add(type);
+          reasons.push(`disallowed type ${type}`);
+        }
+        if (reasons.length) {
+          blocked.set(file, reasons.join('; '));
+          problems.push(`${issue.key}: ${JSON.stringify(file.filename)} (${reasons.join('; ')})`);
+        }
+      }
+    }
+    if (problems.length) {
+      for (const problem of problems) console.error(problem);
+      if (missingTypes.size)
+        console.error(`Disallowed MIME types: ${[...missingTypes].sort().join(', ')}`);
+      const requiredMb = Math.ceil(largestBytes / 1024 ** 2);
+      if (requiredMb > storage.maxAttachmentMb) {
+        console.error(
+          `Set the hosted attachment size limit to at least ${requiredMb} MB to fit the largest file.`,
+        );
+      }
+      if (!skipAttachments) {
+        throw new Error(
+          `${problems.length} attachments would fail hosted storage validation. No projects were changed.`,
+        );
+      }
+      console.warn(`${problems.length} attachments will be skipped.`);
+    }
+  }
+  const projects = new Map<string, { name: string; issues: typeof issues }>();
+  for (const [key, group] of groupIssues(issues)) {
+    if (!/^[A-Z][A-Z0-9]{0,9}$/.test(key)) throw new Error(`Unsupported Jira project key: ${key}`);
+    projects.set(key, { ...group, name: `[2026] ${group.name}` });
+  }
+  for (const emailAddress of Object.keys(jiraAccountsByEmail)) {
+    const user = localMatch({ emailAddress }, users);
+    if (!user?.active || !teamMemberIds.has(user.id)) {
+      console.log(`Mapping target unavailable for assignment in TTG: ${emailAddress}`);
+    }
+  }
+  const teamProjects = `/teams/${team.id}/projects`;
+  const existing = await request<{ id: number; key: string; name: string }[]>(
+    `${teamProjects}/options`,
+  );
+  const targets = projectsToReplace(projects, existing, flags.includes('--replace'));
+  if (targets.length && team.role !== 'owner')
+    throw new Error('Only a team owner can replace projects');
+  const matches = new Map(
+    issues.map((issue) => {
+      const person = issue.fields.assignee;
+      const user = person && localMatch(person, users, overrides);
+      const eligible = user && user.active && teamMemberIds.has(user.id) ? user : null;
+      if (person)
+        console.log(
+          `${issue.key}: ${person.displayName ?? person.accountId ?? 'Unknown'} -> ${eligible?.email ?? 'unassigned'}`,
+        );
+      return [issue.key, eligible];
+    }),
+  );
+  for (const project of targets)
+    console.log(
+      `Permanently delete ${team.ref}.${project.key} (${project.name}, ID ${project.id})`,
+    );
+  for (const [key, group] of projects) {
+    console.log(`Create ${team.ref}.${key} (${group.name}): ${group.issues.length} issues`);
+    for (const member of projectMembers(group.issues, matches)) {
+      console.log(`  Ensure project membership for ${member.email}`);
+    }
+  }
+  console.log(
+    `${issues.length} issues (${all ? 'all history' : `updated in the last ${migrationDays} days`}) across ${projects.size} Jira projects -> ${origin}, ${team.name} (#${team.id})`,
+  );
+  console.log(`Import concurrency: ${concurrency} issues per project`);
+  if (mode !== '--apply' || !issues.length) return;
+
+  const { user: keyOwner } = await request<{ user: { id: string; email: string } }>('/me');
+  const { db } = await import('../packages/db/src/index.ts');
+  const reportPath = `jira-attachment-errors-${Date.now()}.jsonl`;
+  let skipped = 0;
+  try {
+    const report = skipAttachments ? await open(reportPath, 'ax', 0o600) : undefined;
+    try {
+      if (report) console.log(`Attachment error report: ${reportPath}`);
+      await apply(db, async (issueKey, file, stage, error, issueId) => {
+        if (!report) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        await report.appendFile(
+          `${JSON.stringify({ issueKey, issueId, ...file, stage, error: message })}\n`,
+        );
+        skipped++;
+      });
+    } finally {
+      await report?.close();
+    }
+  } finally {
+    await db.$client.end();
+  }
+  console.log(
+    `Imported ${issues.length} issues across ${projects.size} projects; ${skipped} attachments skipped`,
+  );
+
+  async function apply(
+    db: (typeof import('../packages/db/src/index.ts'))['db'],
+    recordFailure: (
+      issueKey: string,
+      file: JiraFile,
+      stage: string,
+      error: unknown,
+      issueId?: number,
+    ) => Promise<void>,
+  ) {
+    const dbOwner = await db.query.user.findFirst({
+      where: (row, { eq }) => eq(row.id, keyOwner.id),
+    });
+    const dbTeam = await db.query.team.findFirst({ where: (row, { eq }) => eq(row.id, team.id) });
+    const dbProjects = await db.query.project.findMany({
+      where: (row, { eq }) => eq(row.teamId, team.id),
+    });
+    if (
+      dbOwner?.email !== keyOwner.email ||
+      dbTeam?.name !== team.name ||
+      dbProjects.length !== existing.length ||
+      existing.some(
+        (project) =>
+          !dbProjects.some(
+            (row) => row.id === project.id && row.key === project.key && row.name === project.name,
+          ),
+      )
+    ) {
+      throw new Error('DATABASE_URL does not match the hosted API account, team and projects');
+    }
+    const authorId = (person?: JiraPerson) =>
+      person ? localMatch(person, users, overrides)?.id : undefined;
+    await withJiraStage(async (dir) => {
+      console.log(`Staging ${issues.length} Jira issues before any project deletion`);
+      let staged = 0;
+      await importBatch(issues, concurrency, async (issue) => {
+        for (const file of issue.fields.attachment) {
+          const reason = blocked.get(file);
+          if (reason) await recordFailure(issue.key, file, 'preflight', reason);
+        }
+        issue.fields.attachment = issue.fields.attachment.filter((file) => !blocked.has(file));
+        const failed = new Set<JiraFile>();
+        await stageIssue(
+          dir,
+          issue,
+          skipAttachments
+            ? async (file, error) => {
+                await recordFailure(issue.key, file, 'download', error);
+                failed.add(file);
+              }
+            : undefined,
+        );
+        issue.fields.attachment = issue.fields.attachment.filter((file) => !failed.has(file));
+        if (++staged % 25 === 0) console.log(`Staged ${staged}/${issues.length} issues`);
+      });
+      console.log(`Staged ${issues.length} Jira issues and their attachments`);
+      for (const project of targets)
+        await request<void>(`${teamProjects}/${project.id}`, undefined, 'DELETE');
+      for (const [key, group] of projects) {
+        const {
+          id: projectId,
+          path,
+          columns,
+          assignees,
+        } = await createImportProject(teamProjects, key, group.name, request);
+        const currentMembers = new Set(
+          assignees.filter((person) => person.kind === 'member').map((person) => person.userId),
+        );
+        for (const member of projectMembers(group.issues, matches)) {
+          if (currentMembers.has(member.id)) continue;
+          await request<void>(`${path}/members`, { userId: member.id, role: 'member' });
+          console.log(`Added ${member.email} as a member of ${key}`);
+        }
+        await importBatch(group.issues, concurrency, async (issue) => {
+          const input = issueInput(issue, columns, matches.get(issue.key)?.id ?? null, startField);
+          const person = issue.fields.assignee;
+          if (person)
+            input.description = `Jira assignee: ${person.displayName ?? person.accountId ?? 'Unknown'}\n${input.description}`;
+          const created = await request<{ id: number }>(`${path}/issues`, input);
+          const stored = await db.query.issue.findFirst({
+            where: (row, { eq }) => eq(row.id, created.id),
+          });
+          if (stored?.title !== input.title || stored.projectId !== projectId) {
+            throw new Error(
+              `Created issue ${created.id} does not match ${issue.key} in DATABASE_URL`,
+            );
+          }
+          const issuePath = `/issues/${created.id}`;
+          const files = await uploadIssueFiles(
+            issue,
+            issuePath,
+            request,
+            async (file) => Bun.file(stagedFile(dir, issue, file.id), { type: file.mimeType }),
+            skipAttachments
+              ? (file, error) => recordFailure(issue.key, file, 'upload', error, created.id)
+              : undefined,
+          );
+          const description = inlineImages(input.description, files);
+          if (description !== input.description) await request(issuePath, { description }, 'PATCH');
+          const details = await stagedDetails(dir, issue);
+          const result = await db.transaction((tx) =>
+            writeIssueDetails(tx, created.id, details, files, authorId, keyOwner.id, startField),
+          );
+          console.log(
+            `${issue.key} -> #${created.id}: ${result.comments} comments, ${result.worklogs} worklogs, ${result.history} history entries, ${files.size} attachment names`,
+          );
+          if (result.fallbackWorklogs)
+            console.log(
+              `${issue.key}: ${result.fallbackWorklogs} unmapped worklogs credited to ${keyOwner.email}`,
+            );
+          if (result.restricted)
+            console.log(`${issue.key}: skipped ${result.restricted} restricted comments/worklogs`);
+          if (result.unsupported.length)
+            console.log(`${issue.key}: skipped history fields: ${result.unsupported.join(', ')}`);
+          try {
+            await request(issuePath);
+            await request(`${issuePath}/feed`);
+            await request(`${issuePath}/worklogs`);
+          } catch (error) {
+            throw new Error(
+              `Imported ${issue.key} as #${created.id}, but hosted API verification failed`,
+              { cause: error },
+            );
+          }
+        });
+      }
+    });
+  }
+}
+
+if (import.meta.main) await main();
