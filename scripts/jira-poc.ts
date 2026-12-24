@@ -9,7 +9,15 @@ const priorities = new Map([
   ['Lowest', 'low'],
 ]);
 
-interface JiraIssue {
+export interface JiraPerson {
+  accountId?: string;
+  displayName?: string;
+  emailAddress?: string;
+  active?: boolean;
+  accountType?: string;
+}
+
+export interface JiraIssue {
   key: string;
   id: string;
   fields: {
@@ -20,26 +28,27 @@ interface JiraIssue {
     [field: `customfield_${number}`]: unknown;
     status: { name: string; statusCategory: { key: string } };
     priority?: { name: string } | null;
-    reporter?: { displayName: string } | null;
+    reporter?: JiraPerson | null;
+    assignee?: JiraPerson | null;
     attachment: { id: string; filename: string; size: number }[];
   };
 }
 
-interface JiraComment {
-  author?: { displayName: string };
+export interface JiraComment {
+  author?: JiraPerson;
   created: string;
   body: string;
 }
 
-interface JiraWorklog {
-  author?: { displayName: string };
+export interface JiraWorklog {
+  author?: JiraPerson;
   started: string;
   timeSpentSeconds: number;
   comment?: string;
 }
 
-interface JiraChange {
-  author?: { displayName: string };
+export interface JiraChange {
+  author?: JiraPerson;
   created: string;
   items: { field: string; fromString: string | null; toString: string | null }[];
 }
@@ -72,14 +81,14 @@ export function groupIssues(issues: JiraIssue[]) {
   return groups;
 }
 
-function env(name: string) {
+export function env(name: string) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Set ${name}`);
   return value;
 }
 
 // Jira v2 returns description and comment text instead of Atlassian document trees.
-async function jira(path: string, maxBytes = 16 * 1024 * 1024, version = 2) {
+export async function jira(path: string, maxBytes = 16 * 1024 * 1024, version = 2) {
   const site = env('JIRA_BASE_URL').replace(/\/$/, '');
   if (!/^https:\/\/[a-z0-9-]+\.atlassian\.net$/i.test(site)) {
     throw new Error('Expected https://your-site.atlassian.net');
@@ -96,7 +105,7 @@ async function jira(path: string, maxBytes = 16 * 1024 * 1024, version = 2) {
   return response;
 }
 
-async function findStartField() {
+export async function findStartField() {
   const fields = (await (await jira('field')).json()) as {
     id: string;
     name: string;
@@ -115,11 +124,11 @@ async function findStartField() {
   return candidates[0]?.id as `customfield_${number}` | undefined;
 }
 
-async function search(startField?: `customfield_${number}`) {
+export async function search(startField?: `customfield_${number}`, queryText = jql) {
   const issues: JiraIssue[] = [];
   const query = new URLSearchParams({
-    jql,
-    fields: `project,summary,description,status,priority,reporter,attachment,duedate${startField ? `,${startField}` : ''}`,
+    jql: queryText,
+    fields: `project,summary,description,status,priority,reporter,assignee,attachment,duedate${startField ? `,${startField}` : ''}`,
     maxResults: '50',
   });
   for (;;) {
@@ -148,11 +157,31 @@ export function verifyEmail(actual: string | undefined, expected: string, settin
   }
 }
 
-async function planner<T>(path: string, data?: object, method = data ? 'POST' : 'GET'): Promise<T> {
-  const origin = localApiOrigin(env('API_URL'));
+export function readApiOrigin(value: string) {
+  const url = new URL(value);
+  if (url.username || url.password) throw new Error('Do not put credentials in API_URL');
+  return url.protocol === 'https:' ? url.origin : localApiOrigin(value);
+}
+
+export function plannerRead<T>(path: string) {
+  return plannerRequest<T>(readApiOrigin(env('API_URL')), path, 'GET');
+}
+
+export function planner<T>(path: string, data?: object, method = data ? 'POST' : 'GET') {
+  return plannerRequest<T>(localApiOrigin(env('API_URL')), path, method, data);
+}
+
+async function plannerRequest<T>(
+  origin: string,
+  path: string,
+  method: string,
+  data?: object,
+): Promise<T> {
   const headers = new Headers({ 'x-api-key': env('ITSAPLAN_API_KEY') });
   if (data && !(data instanceof FormData)) headers.set('Content-Type', 'application/json');
-  const response = await fetch(new URL(path, origin), {
+  const url = new URL(path, origin);
+  if (url.origin !== origin) throw new Error('Request must stay on API_URL origin');
+  const response = await fetch(url, {
     method,
     headers,
     body: data instanceof FormData ? data : JSON.stringify(data),
@@ -164,10 +193,14 @@ async function planner<T>(path: string, data?: object, method = data ? 'POST' : 
   return (await response.json()) as T;
 }
 
-async function* jiraRows<T>(path: string, key: string, version = 2) {
+export async function* jiraRows<T>(path: string, key: string, version = 2, extra = '') {
   let startAt = 0;
   for (;;) {
-    const response = await jira(`${path}?startAt=${startAt}&maxResults=50`, undefined, version);
+    const response = await jira(
+      `${path}?startAt=${startAt}&maxResults=50${extra ? `&${extra}` : ''}`,
+      undefined,
+      version,
+    );
     const page = (await response.json()) as { total: number } & Record<string, unknown>;
     const rows = page[key] as T[];
     yield* rows;
@@ -197,7 +230,7 @@ export function worklogInput(log: JiraWorklog) {
   };
 }
 
-async function copyDetails(issue: JiraIssue, targetId: number, description: string) {
+export async function copyDetails(issue: JiraIssue, targetId: number, description: string) {
   const path = `/issues/${targetId}`;
   const files = new Map<string, string>();
   for (const file of issue.fields.attachment) {
@@ -246,7 +279,7 @@ async function copyDetails(issue: JiraIssue, targetId: number, description: stri
 export function issueInput(
   issue: JiraIssue,
   columns: Column[],
-  assigneeUserId: string,
+  assigneeUserId: string | null,
   startField?: `customfield_${number}`,
 ) {
   const { status, summary, description, priority, reporter, duedate } = issue.fields;
@@ -338,29 +371,31 @@ async function main() {
     await planner<void>(`${teamProjects}/${project.id}`, undefined, 'DELETE');
   }
   for (const [key, group] of projects) {
-    const project = await planner<{ ref: string }>(teamProjects, { key, name: group.name });
-    const path = `/projects/${encodeURIComponent(project.ref)}`;
-    const { columns, project: settings } = await planner<{
-      columns: Column[];
-      project: { pointsEstimateEnabled: boolean; timeEstimateEnabled: boolean };
-    }>(path);
-    await planner(
-      `${path}/settings/estimates`,
-      {
-        points: settings.pointsEstimateEnabled,
-        time: settings.timeEstimateEnabled,
-        logging: true,
-      },
-      'PATCH',
-    );
+    const { path, columns, ref } = await createImportProject(teamProjects, key, group.name);
     for (const issue of group.issues) {
-      console.log(`Importing ${issue.key} into ${project.ref}`);
+      console.log(`Importing ${issue.key} into ${ref}`);
       const input = issueInput(issue, columns, user.id, startField);
       const created = await planner<{ id: number }>(`${path}/issues`, input);
       await copyDetails(issue, created.id, input.description);
     }
   }
   console.log(`Imported ${projects.size} projects and ${issues.length} issues`);
+}
+
+export async function createImportProject(teamProjects: string, key: string, name: string) {
+  const { ref } = await planner<{ ref: string }>(teamProjects, { key, name });
+  const path = `/projects/${encodeURIComponent(ref)}`;
+  const { columns, assignees, project } = await planner<{
+    columns: Column[];
+    assignees: { userId: string; canAssign: boolean; kind: string }[];
+    project: { pointsEstimateEnabled: boolean; timeEstimateEnabled: boolean };
+  }>(path);
+  await planner(
+    `${path}/settings/estimates`,
+    { points: project.pointsEstimateEnabled, time: project.timeEstimateEnabled, logging: true },
+    'PATCH',
+  );
+  return { path, ref, columns, assignees };
 }
 
 if (import.meta.main) await main();

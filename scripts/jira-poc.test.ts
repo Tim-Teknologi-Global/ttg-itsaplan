@@ -5,6 +5,7 @@ import {
   issueInput,
   localApiOrigin,
   projectsToReplace,
+  readApiOrigin,
   selectTeam,
   verifyEmail,
   worklogInput,
@@ -60,6 +61,13 @@ test('restricts the destination to a local HTTP or HTTPS endpoint', () => {
   expect(localApiOrigin('http://[::1]:3000')).toBe('http://[::1]:3000');
   expect(() => localApiOrigin('https://example.com')).toThrow('loopback');
   expect(() => localApiOrigin('ftp://localhost')).toThrow('loopback');
+});
+
+test('the read-only check allows remote HTTPS but rejects insecure origins', () => {
+  expect(readApiOrigin('https://api.example.com')).toBe('https://api.example.com');
+  expect(readApiOrigin('http://localhost:3000')).toBe('http://localhost:3000');
+  expect(() => readApiOrigin('http://api.example.com')).toThrow('loopback');
+  expect(() => readApiOrigin('https://user:password@api.example.com')).toThrow('credentials');
 });
 
 test('groups issues by Jira project metadata', () => {

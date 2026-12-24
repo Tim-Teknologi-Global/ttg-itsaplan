@@ -1,0 +1,68 @@
+import {
+  env,
+  jira,
+  planner,
+  plannerRead,
+  selectTeam,
+  verifyEmail,
+  type JiraPerson,
+} from './jira-poc.ts';
+
+export const migrationJql = 'updated >= -14d ORDER BY updated DESC, key ASC';
+
+export interface LocalUser {
+  id: string;
+  email: string;
+  active: boolean;
+  isAgent: boolean;
+}
+
+export const normalizeEmail = (email?: string) => email?.trim().toLowerCase() || undefined;
+
+export async function* plannerRows<T>(path: string, kind?: 'human', read = plannerRead) {
+  for (let page = 1; ; page++) {
+    const { items, total } = await read<{ items: T[]; total: number }>(
+      `${path}?page=${page}&pageSize=50${kind ? `&kind=${kind}` : ''}`,
+    );
+    yield* items;
+    if (page * 50 >= total) return;
+    if (!items.length) throw new Error(`Incomplete page: ${path}`);
+  }
+}
+
+export async function verifyJiraAccount() {
+  const myself = (await (await jira('myself')).json()) as { emailAddress?: string };
+  verifyEmail(myself.emailAddress, env('JIRA_EMAIL'), 'JIRA_EMAIL');
+}
+
+export async function localUsers(read = plannerRead) {
+  const { user } = await read<{ user?: { id: string; email: string } }>('/me');
+  if (!user) throw new Error('Check ITSAPLAN_API_KEY');
+  verifyEmail(user.email, env('ITSAPLAN_EMAIL'), 'ITSAPLAN_EMAIL');
+  return Array.fromAsync(plannerRows<LocalUser>('/god/users', 'human', read));
+}
+
+export async function destination() {
+  const ref = env('JIRA_POC_TEAM');
+  const users = await localUsers(planner);
+  const team = selectTeam(await planner<Parameters<typeof selectTeam>[0]>('/teams'), ref);
+  const members = await Array.fromAsync(
+    plannerRows<{ userId: string }>(`/teams/${team.id}/members`, 'human', planner),
+  );
+  return { team, users, teamMemberIds: new Set(members.map(({ userId }) => userId)) };
+}
+
+export function localMatch(
+  person: JiraPerson,
+  users: LocalUser[],
+  overrides: Record<string, string> = {},
+) {
+  const override =
+    person.accountId && Object.hasOwn(overrides, person.accountId)
+      ? overrides[person.accountId]
+      : undefined;
+  const email = normalizeEmail(override ?? person.emailAddress);
+  const matches =
+    email && users.filter((user) => !user.isAgent && normalizeEmail(user.email) === email);
+  return matches && matches.length === 1 ? matches[0] : undefined;
+}
