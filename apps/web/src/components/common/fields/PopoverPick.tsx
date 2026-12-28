@@ -22,6 +22,7 @@ export interface PickItem {
   search: string;
   icon: ReactNode;
   label: string;
+  description?: string;
   selected: boolean;
   // Shown after the label, before the checkmark — a badge saying why a row reads
   // the way it does.
@@ -144,7 +145,23 @@ export default function PopoverPick({
         }}
       >
         {it.icon}
-        <span className="flex-1 truncate">{it.label}</span>
+        {it.description === undefined ? (
+          <span className="flex-1 truncate">{it.label}</span>
+        ) : (
+          <span
+            className="min-w-0 flex-1"
+            title={[it.label, it.description].filter(Boolean).join('\n')}
+          >
+            <span dir="auto" className="line-clamp-2 font-medium wrap-anywhere">
+              {it.label}
+            </span>
+            {it.description && (
+              <span dir="auto" className="block truncate text-xs text-muted-foreground">
+                {it.description}
+              </span>
+            )}
+          </span>
+        )}
         {it.trailing}
         {it.selected && <Check />}
       </CommandItem>

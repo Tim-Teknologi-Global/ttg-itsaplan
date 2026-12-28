@@ -27,15 +27,13 @@ export default function NewIssueTemplatePill({
       }
       inputPlaceholder={t('applyTemplate')}
       emptyText={t('noTemplates')}
-      contentClassName="w-72"
+      contentClassName="w-[26.25rem] max-w-[calc(100dvw-1rem)]"
       items={templates.map((template) => ({
         key: String(template.id),
         search: `${template.name} ${template.description}`,
         icon: <FileText />,
         label: template.name,
-        trailing: template.description ? (
-          <span className="truncate text-xs text-muted-foreground">{template.description}</span>
-        ) : undefined,
+        description: template.description,
         selected: template.id === applied?.id,
         onSelect: () => onApply(template),
       }))}

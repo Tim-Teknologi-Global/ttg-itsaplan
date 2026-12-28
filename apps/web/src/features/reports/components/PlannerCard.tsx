@@ -25,6 +25,7 @@ const typeIcons = new Map([
 export default function PlannerCard({
   item,
   workspaceSlug,
+  compact,
   color,
   onColor,
   onPointer,
@@ -37,6 +38,7 @@ export default function PlannerCard({
 }: {
   item: PlannerIssue;
   workspaceSlug: string;
+  compact: boolean;
   color?: string;
   onColor: (color: string | null) => void;
   onPointer?: (event: PointerEvent, mode: ScheduleMode) => void;
@@ -52,7 +54,7 @@ export default function PlannerCard({
   const TypeIcon = typeIcons.get(icon) ?? (item.typeName ? SquareCheck : CircleDashed);
   return (
     <div
-      className={`group relative flex h-full min-w-0 items-center gap-1 rounded border border-black/10 px-1.5 text-xs text-slate-900 ${selected ? 'ring-2 ring-primary' : ''} ${dragging ? 'opacity-40' : ''}`}
+      className={`group @container relative flex min-h-10 min-w-0 items-center gap-0.5 rounded border border-black/10 px-1 py-0.5 text-xs text-slate-900 ${selected ? 'ring-2 ring-primary' : ''} ${dragging ? 'opacity-40' : ''}`}
       style={{ backgroundColor: plannerColor(color) }}
       title={`${item.identifier} · ${item.title} · ${item.status}${item.priority ? ` · ${item.priority}` : ''}${item.startDate || item.dueDate ? ` · ${item.startDate ?? item.dueDate} → ${item.dueDate ?? item.startDate}` : ''}`}
     >
@@ -64,7 +66,7 @@ export default function PlannerCard({
           onPointerDown={(event) => onPointer(event, 'move')}
           onClick={onEdit}
         >
-          <GripVertical className="size-3.5" />
+          <GripVertical className="size-3.5 @max-[4rem]:w-2.5" />
         </button>
       )}
       <Link
@@ -77,16 +79,16 @@ export default function PlannerCard({
             title={item.typeName ?? t('issueType')}
             aria-label={item.typeName ?? t('issueType')}
             style={{ color: item.typeColor || undefined }}
-            className="shrink-0"
+            className="hidden shrink-0 @[6rem]:inline-flex"
           >
             {/^\p{Extended_Pictographic}/u.test(icon) ? icon : <TypeIcon className="size-3.5" />}
           </span>
           {item.priority && (
-            <span className="shrink-0" title={item.priority}>
+            <span className="hidden shrink-0 @[6rem]:inline-flex" title={item.priority}>
               <PriorityIcon priority={item.priority} className="size-3.5" />
             </span>
           )}
-          <span className="shrink-0" title={item.status}>
+          <span className="hidden shrink-0 @[4rem]:inline-flex" title={item.status}>
             <StateIcon
               stateType={item.stateType as StateType}
               color={item.stateColor || 'currentColor'}
@@ -98,7 +100,10 @@ export default function PlannerCard({
             {clippedEnd && ' ›'}
           </span>
         </span>
-        <span className={`block truncate ${item.completed ? 'line-through opacity-75' : ''}`}>
+        <span
+          dir="auto"
+          className={`${compact ? 'block truncate' : 'line-clamp-7 wrap-anywhere'} ${item.completed ? 'line-through opacity-75' : ''}`}
+        >
           {item.title}
         </span>
       </Link>

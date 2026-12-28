@@ -248,6 +248,13 @@ export default function PlannerView({
     day: 'numeric',
     timeZone: 'UTC',
   });
+  const weekendFormat = new Intl.DateTimeFormat(locale, { day: 'numeric', timeZone: 'UTC' });
+  const dayColumns = days.map((day) => {
+    const date = new Date(day);
+    const weekday = date.getUTCDay();
+    const weekend = weekday === 0 || weekday === 6;
+    return { day, date, weekend, width: weekend ? 3.5 : 6 };
+  });
   const weeks: { start: string; end: string; count: number; number: number }[] = [];
   for (const day of days) {
     const number = getISOWeek(new Date(`${day}T12:00:00`));
@@ -500,10 +507,10 @@ export default function PlannerView({
             className="h-[max(26rem,calc(100dvh-14rem))] min-w-0 overflow-auto rounded-md border"
           >
             <div
-              className="grid min-w-full"
+              className="grid w-full"
               style={{
-                gridTemplateColumns: `10rem repeat(${count}, minmax(6.25rem, 1fr))`,
-                width: 'max-content',
+                minWidth: `${dayColumns.reduce((total, { width }) => total + width, 10)}rem`,
+                gridTemplateColumns: `10rem ${dayColumns.map(({ width }) => `minmax(0, ${width}fr)`).join(' ')}`,
               }}
             >
               <div
@@ -523,14 +530,22 @@ export default function PlannerView({
               <div className="sticky start-0 top-7 z-30 border-e border-b bg-background p-2 text-sm font-semibold">
                 {t('assignee')}
               </div>
-              {days.map((day) => (
+              {dayColumns.map(({ day, date, weekend }) => (
                 <div
                   key={day}
                   data-planner-day={day}
-                  className={`sticky top-7 z-20 border-e border-b p-2 text-xs ${day === today ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}
+                  className={`sticky top-7 z-20 truncate border-e border-b p-2 text-xs ${weekend ? 'text-center' : ''} ${day === today ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}
+                  title={format.format(date)}
                   aria-current={day === today ? 'date' : undefined}
                 >
-                  {format.format(new Date(day))}
+                  {weekend ? (
+                    <>
+                      <span className="sr-only">{format.format(date)}</span>
+                      <span aria-hidden>{weekendFormat.format(date)}</span>
+                    </>
+                  ) : (
+                    format.format(date)
+                  )}
                 </div>
               ))}
               {[...lanes].map(([id, group]) => {
@@ -541,7 +556,9 @@ export default function PlannerView({
                     key={id}
                     data-planner-lane={id}
                     className="col-span-full grid grid-cols-subgrid border-b"
-                    style={{ gridTemplateRows: `repeat(${height}, 2.75rem)` }}
+                    style={{
+                      gridTemplateRows: `repeat(${height - 1}, minmax(2.75rem, auto)) 2.75rem`,
+                    }}
                   >
                     <div
                       data-planner-person
@@ -562,16 +579,16 @@ export default function PlannerView({
                         {t('issues', { count: rows.length })}
                       </span>
                     </div>
-                    {days.map((day, index) => (
+                    {dayColumns.map(({ day, date, weekend }, index) => (
                       <button
                         key={day}
                         type="button"
                         disabled={!projectsForCreation(id).length}
                         aria-label={t('createOnDay', {
                           person: people.get(id) ?? t('unassigned'),
-                          day: format.format(new Date(day)),
+                          day: format.format(date),
                         })}
-                        className={`group flex items-end justify-center border-e p-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary enabled:hover:bg-accent ${dragTarget?.day === day && dragTarget.assignee === (id || null) ? 'bg-primary/20 ring-1 ring-primary ring-inset' : day === today ? 'bg-sky-100/70 dark:bg-sky-950/60' : [0, 6].includes(new Date(day).getUTCDay()) ? 'bg-muted/60' : ''}`}
+                        className={`group flex items-end justify-center border-e p-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary enabled:hover:bg-accent ${dragTarget?.day === day && dragTarget.assignee === (id || null) ? 'bg-primary/20 ring-1 ring-primary ring-inset' : day === today ? 'bg-sky-100/70 dark:bg-sky-950/60' : weekend ? 'bg-muted/60' : ''}`}
                         style={{ gridColumn: index + 2, gridRow: `1 / span ${height}` }}
                         onClick={() => setDraft({ day, assigneeUserId: id || null })}
                       >
@@ -581,7 +598,7 @@ export default function PlannerView({
                     {rows.map(({ item, start, end, lane }) => (
                       <div
                         key={item.id}
-                        className="z-[1] m-0.5 min-w-0"
+                        className="z-[1] m-0.5 min-w-0 self-start"
                         style={{
                           gridColumn: `${plannerDayCount(from, start) + 1} / span ${plannerDayCount(start, end)}`,
                           gridRow: lane + 1,
@@ -727,6 +744,7 @@ export default function PlannerView({
       <PlannerCard
         item={item}
         workspaceSlug={workspaceSlug}
+        compact={fromSidebar}
         color={overrides[item.id]}
         onColor={(color) => saveColor(item.id, color)}
         clippedStart={clippedStart}
