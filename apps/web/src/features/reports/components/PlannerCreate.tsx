@@ -7,29 +7,32 @@ import { useCycleOptionsQuery } from '@/services/cycles.service';
 import { useProjectQuery, useProjectsQuery } from '@/services/projects.service';
 import Modal from '@/components/common/overlay/Modal';
 import { Button } from '@/components/ui/button';
-import type { PlannerProject } from '@/lib/api/endpoints/reports';
+import {
+  plannerEventTypes,
+  type PlannerEventInput,
+  type PlannerProject,
+} from '@/lib/api/endpoints/reports';
 import type { NewIssueDefaults } from '@/utils/project';
 
 export default function PlannerCreate({
   projects,
-  projectId,
   defaults,
   onClose,
   onCreated,
+  onNewEvent,
 }: {
   projects: PlannerProject[];
-  projectId?: number;
   defaults: NewIssueDefaults;
   onClose: () => void;
   onCreated: () => void;
+  onNewEvent: (type: PlannerEventInput['type']) => void;
 }) {
   const t = useTranslations('reports.planner');
-  const [picked, setPicked] = useState(
-    projects.find((project) => project.id === projectId)?.ref ??
-      (projects.length === 1 ? projects[0]!.ref : ''),
-  );
+  const [selectedProject, setSelectedProject] = useState('');
+  const [eventType, setEventType] = useState<PlannerEventInput['type'] | ''>('');
+  const [picked, setPicked] = useState('');
   const project = useProjectQuery(picked || null);
-  const available = useProjectsQuery().data ?? [];
+  const available = useProjectsQuery(!!picked).data ?? [];
   const allowed = new Set(projects.map(({ id }) => id));
   const cycles = useCycleOptionsQuery(project.data?.project.cyclesEnabled ? picked : null);
   if (project.data?.permissions.work_items.create) {
@@ -50,30 +53,70 @@ export default function PlannerCreate({
     );
   }
   return (
-    <Modal title={t('newTask')} onClose={onClose}>
-      <div className="space-y-3 p-4">
-        <label className="grid gap-1 text-sm">
-          {t('project')}
-          <select
-            className="h-9 rounded-md border bg-background px-2"
-            value={picked}
-            onChange={(e) => setPicked(e.target.value)}
-          >
-            <option value="">{t('pickProject')}</option>
-            {projects.map(({ id, ref, name }) => (
-              <option key={id} value={ref}>
-                {name}
-              </option>
+    <Modal title={t('events.newItem')} onClose={onClose}>
+      <div className="space-y-4">
+        <div className="space-y-2">
+          <label className="grid gap-1 text-sm font-medium">
+            {t('newTask')}
+            <select
+              className="h-9 rounded-md border bg-background px-2"
+              value={selectedProject}
+              disabled={!projects.length}
+              onChange={(e) => {
+                setSelectedProject(e.target.value);
+                setPicked('');
+              }}
+            >
+              <option value="">{t('pickProject')}</option>
+              {projects.map(({ id, ref, name }) => (
+                <option key={id} value={ref}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {picked &&
+            (project.isError || project.data ? (
+              <p role="alert">{t('createUnavailable')}</p>
+            ) : (
+              <p>{t('loading')}</p>
             ))}
-          </select>
-        </label>
-        {picked &&
-          (project.isError || project.data ? (
-            <p role="alert">{t('createUnavailable')}</p>
-          ) : (
-            <p>{t('loading')}</p>
-          ))}
-        <Button variant="outline" onClick={onClose}>
+          {selectedProject && (
+            <Button
+              type="button"
+              disabled={!!picked && project.isFetching}
+              onClick={() => {
+                if (picked === selectedProject) void project.refetch();
+                else setPicked(selectedProject);
+              }}
+            >
+              {t('newTask')}
+            </Button>
+          )}
+        </div>
+        <div className="space-y-2 border-t pt-4">
+          <label className="grid gap-1 text-sm font-medium">
+            {t('events.create')}
+            <select
+              className="h-9 rounded-md border bg-background px-2"
+              value={eventType}
+              onChange={(e) => setEventType(e.target.value as typeof eventType)}
+            >
+              <option value="">{t('events.pickType')}</option>
+              {plannerEventTypes.map((type) => (
+                <option key={type} value={type}>
+                  {t(`events.${type}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {eventType && (
+            <Button type="button" onClick={() => onNewEvent(eventType)}>
+              {t('events.create')}
+            </Button>
+          )}
+        </div>
+        <Button type="button" variant="outline" onClick={onClose}>
           {t('cancel')}
         </Button>
       </div>

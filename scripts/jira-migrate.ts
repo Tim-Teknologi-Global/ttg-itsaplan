@@ -1,8 +1,9 @@
 import { mkdir, open } from 'node:fs/promises';
-import { accountOverrides, jiraAccountsByEmail } from './jira-account-map.ts';
+import { accountOverrides, assigneeOverrides, jiraAccountsByEmail } from './jira-account-map.ts';
 import {
   destination,
-  jiraProjectKeys,
+  migrationSites,
+  type MigrationSite,
   localMatch,
   migrationDays,
   migrationJql,
@@ -14,6 +15,7 @@ import {
   env,
   findStartField,
   groupIssues,
+  jiraRows,
   inlineImages,
   issueInput,
   localApiOrigin,
@@ -75,13 +77,36 @@ export async function importBatch<T>(
   if (failure) throw failure.reason as unknown;
 }
 
-export function migrationQuery(all: boolean) {
-  const scope = `project IN (${jiraProjectKeys.join(', ')})`;
+export function migrationQuery(all: boolean, keys: string[]) {
+  if (!keys.length || keys.some((key) => !/^[A-Z][A-Z0-9]{0,9}$/.test(key)))
+    throw new Error('Expected a non-empty list of valid Jira project keys');
+  const scope = `project IN (${keys.map((key) => `"${key}"`).join(', ')})`;
   return all ? `${scope} ORDER BY updated DESC, key ASC` : `${scope} AND ${migrationJql}`;
 }
 
 export function invalidDueDate(startDate?: string, dueDate?: string) {
   return Boolean(startDate && dueDate && dueDate < startDate);
+}
+
+export function destinationKey(target: MigrationSite, key: string) {
+  // Bitzania already has a native UFI project.
+  return target.teamName === 'Bitzania' && key === 'UFI' ? 'BZUFI' : key;
+}
+
+export function replacementTargets<T extends { key: string; name: string }>(
+  projects: ReadonlyMap<string, { name: string; issues: unknown[] }>,
+  existing: T[],
+  replace: boolean,
+) {
+  const targets = projectsToReplace(projects, existing, replace);
+  for (const project of targets) {
+    const source = projects.get(project.key);
+    if (source?.name !== project.name)
+      throw new Error(`Refusing name-only replacement of ${project.key}`);
+    if (!source.issues.length)
+      throw new Error(`Refusing to replace ${project.key} with an empty Jira project`);
+  }
+  return targets;
 }
 
 async function main() {
@@ -98,6 +123,66 @@ async function main() {
       'Usage: bun run scripts/jira-migrate.ts [--check | --apply] [--all] [--replace] [--skip-attachment-errors] [--skip-issue-errors]',
     );
   }
+  if (flags.includes('--replace') && !flags.includes('--all')) {
+    throw new Error('Project replacement requires --all to preserve older issues');
+  }
+  if (mode === '--check') {
+    for (const target of migrationSites) {
+      try {
+        await prepare(target, flags);
+      } catch (error) {
+        console.error(
+          `${target.teamName}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        process.exitCode = 1;
+      }
+    }
+    return;
+  }
+  await mkdir('.temp', { recursive: true, mode: 0o700 });
+  const reportPath = `.temp/jira-migration-errors-${Date.now()}.jsonl`;
+  const report = await open(reportPath, 'ax', 0o600);
+  console.log(`Migration error report: ${reportPath}`);
+  const { db } = await import('../packages/db/src/index.ts');
+  let current: MigrationSite | undefined;
+  try {
+    await withJiraStage(async (root) => {
+      const imports = new Map<MigrationSite, () => Promise<void>>();
+      for (const target of migrationSites) {
+        current = target;
+        const dir = `${root}/${target.teamId}`;
+        await mkdir(dir, { mode: 0o700 });
+        const apply = await prepare(target, flags, { db, dir, report, reportPath });
+        if (apply) imports.set(target, apply);
+      }
+      for (const [target, apply] of imports) {
+        current = target;
+        await apply();
+      }
+    });
+  } catch (error) {
+    await report.appendFile(
+      `${JSON.stringify({ kind: 'fatal', site: current?.site, team: current?.teamName, error: error instanceof Error ? error.message : String(error) })}\n`,
+    );
+    throw error;
+  } finally {
+    await report.close();
+    await db.$client.end();
+  }
+}
+
+async function prepare(
+  target: MigrationSite,
+  flags: string[],
+  run?: {
+    db: (typeof import('../packages/db/src/index.ts'))['db'];
+    dir: string;
+    report: Awaited<ReturnType<typeof open>>;
+    reportPath: string;
+  },
+) {
+  const { site } = target;
+  console.log(`${site} -> ${target.teamName} (#${target.teamId})`);
   const all = flags.includes('--all');
   const skipAttachments = flags.includes('--skip-attachment-errors');
   const skipIssues = flags.includes('--skip-issue-errors');
@@ -110,16 +195,17 @@ async function main() {
   const uploadUrl = process.env.JIRA_UPLOAD_API_URL?.trim();
   const uploadOrigin = uploadUrl ? localApiOrigin(uploadUrl) : origin;
   const uploadRequest = <T>(path: string, data?: object) => {
-    if (mode !== '--apply') throw new Error('Preflight is read-only');
+    if (!run) throw new Error('Preflight is read-only');
     return plannerRequest<T>(uploadOrigin, path, 'POST', data, 30 * 60_000);
   };
   const request = <T>(path: string, data?: object, method = data ? 'POST' : 'GET') => {
-    if (mode !== '--apply' && method !== 'GET') throw new Error('Preflight is read-only');
+    if (!run && method !== 'GET') throw new Error('Preflight is read-only');
     return plannerRequest<T>(origin, path, method, data);
   };
   const overrides = accountOverrides(jiraAccountsByEmail);
-  await verifyJiraAccount();
-  const { team, users, teamMemberIds } = await destination(request);
+  const assignees = assigneeOverrides();
+  await verifyJiraAccount(site);
+  const { team, users, teamMemberIds } = await destination(request, target);
   const teamProjects = `/teams/${team.id}/projects`;
   type ProjectOption = { id: number; key: string; name: string };
   const existing = await request<ProjectOption[]>(`${teamProjects}/options`);
@@ -148,13 +234,17 @@ async function main() {
         return project?.key !== key || project.name !== name;
       })
     ) {
-      throw new Error('Local upload API does not match the TTG project list from API_URL');
+      throw new Error(`Local upload API does not match the ${team.name} project list from API_URL`);
     }
   }
   console.log(`Migration API: ${origin}; attachments: ${uploadOrigin}`);
-  const startField = await findStartField();
+  const sourceProjects = await Array.fromAsync(
+    jiraRows<{ key: string; name: string }>('project/search', 'values', 3, 'orderBy=key', site),
+  );
+  const keys = sourceProjects.map(({ key }) => key);
+  const startField = await findStartField(site);
   if (!startField) console.log('No Jira Start date field found; start dates will be omitted');
-  const issues = await search(startField, migrationQuery(all));
+  const issues = await search(startField, migrationQuery(all, keys), site);
   const secured = issues.filter((issue) => issue.fields.security);
   if (secured.length) {
     throw new Error(
@@ -218,31 +308,39 @@ async function main() {
     }
   }
   const projects = new Map<string, { name: string; issues: typeof issues }>();
-  for (const [key, group] of groupIssues(issues)) {
-    if (!/^[A-Z][A-Z0-9]{0,9}$/.test(key)) throw new Error(`Unsupported Jira project key: ${key}`);
-    projects.set(key, { ...group, name: `[2026] ${group.name}` });
+  const grouped = groupIssues(issues);
+  for (const { key, name } of sourceProjects) {
+    const group = grouped.get(key);
+    if (!group && !all) continue;
+    const mappedKey = destinationKey(target, key);
+    if (projects.has(mappedKey)) throw new Error(`Duplicate destination project ${mappedKey}`);
+    projects.set(mappedKey, { issues: group?.issues ?? [], name: `[2026] ${name}` });
   }
-  for (const emailAddress of Object.keys(jiraAccountsByEmail)) {
-    const user = localMatch({ emailAddress }, users);
-    if (!user?.active || !teamMemberIds.has(user.id)) {
-      console.log(`Mapping target unavailable for assignment in TTG: ${emailAddress}`);
-    }
-  }
-  const targets = projectsToReplace(projects, existing, flags.includes('--replace'));
+  if (issues.some((issue) => !keys.includes(issue.fields.project.key)))
+    throw new Error('Jira returned an issue outside the selected site projects');
+  const targets = replacementTargets(projects, existing, flags.includes('--replace'));
   if (targets.length && team.role !== 'owner')
     throw new Error('Only a team owner can replace projects');
+  const unavailable = new Set<string>();
   const matches = new Map(
     issues.map((issue) => {
       const person = issue.fields.assignee;
-      const user = person && localMatch(person, users, overrides);
+      const user = person && localMatch(person, users, assignees);
       const eligible = user && user.active && teamMemberIds.has(user.id) ? user : null;
-      if (person)
-        console.log(
-          `${issue.key}: ${person.displayName ?? person.accountId ?? 'Unknown'} -> ${eligible?.email ?? 'unassigned'}`,
-        );
+      if (person && !eligible) {
+        const mappedEmail = person.accountId && assignees[person.accountId];
+        if (mappedEmail) unavailable.add(mappedEmail);
+        else console.warn(`${team.name}.${issue.key}: no mapped assignee, leaving unassigned`);
+      }
       return [issue.key, eligible];
     }),
   );
+  if (unavailable.size) {
+    const message = `Missing active ${team.name} memberships: ${[...unavailable].join(', ')}`;
+    if (run) throw new Error(message);
+    console.error(message);
+    process.exitCode = 1;
+  }
   for (const project of targets)
     console.log(
       `Permanently delete ${team.ref}.${project.key} (${project.name}, ID ${project.id})`,
@@ -269,65 +367,68 @@ async function main() {
     );
   }
   console.log(`Import concurrency: ${concurrency} issues per project`);
-  if (mode !== '--apply' || !issues.length) return;
+  if (!run || !projects.size) return;
 
   const { user: keyOwner } = await request<{ user: { id: string; email: string } }>('/me');
-  const { db } = await import('../packages/db/src/index.ts');
-  const reportPath = `.temp/jira-migration-errors-${Date.now()}.jsonl`;
+  const { db, dir, report, reportPath } = run;
   let skipped = 0;
   let failedIssues = 0;
-  try {
-    const needsReport = skipAttachments || skipIssues || adjustedIssues.length > 0;
-    if (needsReport) await mkdir('.temp', { recursive: true, mode: 0o700 });
-    const report = needsReport ? await open(reportPath, 'ax', 0o600) : undefined;
-    try {
-      if (report) console.log(`Migration error report: ${reportPath}`);
-      async function logFailure(data: object, error: unknown) {
-        if (!report) throw error;
-        const message = error instanceof Error ? error.message : String(error);
-        await report.appendFile(`${JSON.stringify({ ...data, error: message })}\n`);
-      }
-      await apply(
-        db,
-        async (issueKey, file, stage, error, issueId) => {
-          await logFailure({ kind: 'attachment', issueKey, issueId, ...file, stage }, error);
-          skipped++;
-        },
-        async (issue, stage, error, issueId) => {
-          if (!skipIssues) throw error;
-          const startDate = startField && issue.fields[startField];
-          await logFailure(
-            {
-              kind: 'issue',
-              issueKey: issue.key,
-              jiraId: issue.id,
-              issueId,
-              stage,
-              startDate,
-              dueDate: issue.fields.duedate,
-            },
-            error,
-          );
-          failedIssues++;
-          console.warn(`${issue.key}: failed ${stage}; see ${reportPath}`);
-        },
-        (issue, startDate, dueDate) =>
-          logFailure(
-            { kind: 'date-adjustment', issueKey: issue.key, jiraId: issue.id, startDate, dueDate },
-            'Omitted due date earlier than start date',
-          ),
-      );
-    } finally {
-      await report?.close();
-    }
-  } finally {
-    await db.$client.end();
+  async function logFailure(data: object, error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    await report.appendFile(
+      `${JSON.stringify({ site, team: team.name, ...data, error: message })}\n`,
+    );
   }
-  console.log(
-    `Imported ${issues.length - failedIssues}/${issues.length} issues across ${projects.size} projects; ${failedIssues} issues failed or partial, ${skipped} attachments skipped`,
+  const write = await stage(
+    db,
+    async (issueKey, file, stage, error, issueId) => {
+      await logFailure(
+        {
+          kind: 'attachment',
+          issueKey,
+          issueId,
+          id: file.id,
+          filename: file.filename,
+          mimeType: file.mimeType,
+          size: file.size,
+          stage,
+        },
+        error,
+      );
+      skipped++;
+    },
+    async (issue, stage, error, issueId) => {
+      const startDate = startField && issue.fields[startField];
+      await logFailure(
+        {
+          kind: 'issue',
+          issueKey: issue.key,
+          jiraId: issue.id,
+          issueId,
+          stage,
+          startDate,
+          dueDate: issue.fields.duedate,
+        },
+        error,
+      );
+      if (!skipIssues) throw error;
+      failedIssues++;
+      console.warn(`${issue.key}: failed ${stage}; see ${reportPath}`);
+    },
+    (issue, startDate, dueDate) =>
+      logFailure(
+        { kind: 'date-adjustment', issueKey: issue.key, jiraId: issue.id, startDate, dueDate },
+        'Omitted due date earlier than start date',
+      ),
   );
+  return async () => {
+    await write();
+    console.log(
+      `${team.name}: Imported ${issues.length - failedIssues}/${issues.length} issues across ${projects.size} projects; ${failedIssues} issues failed or partial, ${skipped} attachments skipped`,
+    );
+  };
 
-  async function apply(
+  async function stage(
     db: (typeof import('../packages/db/src/index.ts'))['db'],
     recordFailure: (
       issueKey: string,
@@ -366,45 +467,58 @@ async function main() {
     }
     const authorId = (person?: JiraPerson) =>
       person ? localMatch(person, users, overrides)?.id : undefined;
-    await withJiraStage(async (dir) => {
-      console.log(`Staging ${issues.length} Jira issues before any project deletion`);
-      let staged = 0;
-      const stagingFailures = new Set<string>();
-      await importBatch(issues, concurrency, async (issue) => {
-        for (const file of issue.fields.attachment) {
-          const reason = blocked.get(file);
-          if (reason) await recordFailure(issue.key, file, 'preflight', reason);
-        }
-        issue.fields.attachment = issue.fields.attachment.filter((file) => !blocked.has(file));
-        const failed = new Set<JiraFile>();
-        try {
-          await stageIssue(
-            dir,
-            issue,
-            skipAttachments
-              ? async (file, error) => {
-                  await recordFailure(issue.key, file, 'download', error);
-                  failed.add(file);
-                }
-              : undefined,
-          );
-        } catch (error) {
-          await recordIssueFailure(issue, 'stage', error);
-          stagingFailures.add(issue.id);
-          return;
-        }
-        issue.fields.attachment = issue.fields.attachment.filter((file) => !failed.has(file));
-        if (++staged % 25 === 0) console.log(`Staged ${staged}/${issues.length} issues`);
-      });
-      console.log(`Staged ${staged}/${issues.length} Jira issues and their attachments`);
-      for (const [key, group] of projects) {
-        if (group.issues.every((issue) => stagingFailures.has(issue.id))) {
-          throw new Error(`No issues staged for ${key}; no projects were replaced`);
-        }
+    console.log(`Staging ${issues.length} Jira issues before any project deletion`);
+    let staged = 0;
+    const stagingFailures = new Set<string>();
+    await importBatch(issues, concurrency, async (issue) => {
+      for (const file of issue.fields.attachment) {
+        const reason = blocked.get(file);
+        if (reason) await recordFailure(issue.key, file, 'preflight', reason);
       }
-      for (const project of targets)
-        await request<void>(`${teamProjects}/${project.id}`, undefined, 'DELETE');
+      issue.fields.attachment = issue.fields.attachment.filter((file) => !blocked.has(file));
+      const failed = new Set<JiraFile>();
+      try {
+        await stageIssue(
+          dir,
+          site,
+          issue,
+          skipAttachments
+            ? async (file, error) => {
+                await recordFailure(issue.key, file, 'download', error);
+                failed.add(file);
+              }
+            : undefined,
+        );
+      } catch (error) {
+        await recordIssueFailure(issue, 'stage', error);
+        stagingFailures.add(issue.id);
+        return;
+      }
+      issue.fields.attachment = issue.fields.attachment.filter((file) => !failed.has(file));
+      if (++staged % 25 === 0) console.log(`Staged ${staged}/${issues.length} issues`);
+    });
+    console.log(`Staged ${staged}/${issues.length} Jira issues and their attachments`);
+    for (const [key, group] of projects) {
+      if (group.issues.length && group.issues.every((issue) => stagingFailures.has(issue.id))) {
+        throw new Error(`No issues staged for ${key}; no projects were replaced`);
+      }
+    }
+    return async () => {
       for (const [key, group] of projects) {
+        const previous = targets.find((project) => project.key === key);
+        if (previous) {
+          const current = await db.query.project.findFirst({
+            where: (row, { eq }) => eq(row.id, previous.id),
+          });
+          if (
+            !current ||
+            current.teamId !== team.id ||
+            current.key !== key ||
+            current.name !== group.name
+          )
+            throw new Error(`Project changed after preflight: ${team.name}.${key}`);
+          await request<void>(`${teamProjects}/${previous.id}`, undefined, 'DELETE');
+        }
         const {
           id: projectId,
           path,
@@ -421,7 +535,13 @@ async function main() {
         }
         await importBatch(group.issues, concurrency, async (issue) => {
           if (stagingFailures.has(issue.id)) return;
-          const input = issueInput(issue, columns, matches.get(issue.key)?.id ?? null, startField);
+          let input: ReturnType<typeof issueInput>;
+          try {
+            input = issueInput(issue, columns, matches.get(issue.key)?.id ?? null, startField);
+          } catch (error) {
+            await recordIssueFailure(issue, 'transform', error);
+            return;
+          }
           if (invalidDueDate(input.startDate, input.dueDate)) {
             await recordDateAdjustment(issue, input.startDate, input.dueDate);
             input.dueDate = undefined;
@@ -507,7 +627,7 @@ async function main() {
           }
         });
       }
-    });
+    };
   }
 }
 

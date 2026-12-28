@@ -34,6 +34,39 @@ export const appSetting = pgTable('app_setting', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const plannerEventTypes = [
+  'booking',
+  'placeholder',
+  'note',
+  'day_off',
+  'sick_leave',
+  'vacation',
+  'holiday',
+] as const;
+
+export const plannerEvent = pgTable(
+  'planner_event',
+  {
+    id: serial('id').primaryKey(),
+    workspaceId: integer('workspace_id')
+      .notNull()
+      .references(() => workspace.id, { onDelete: 'cascade' }),
+    userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    type: text('type', { enum: plannerEventTypes }).notNull(),
+    title: text('title').notNull().default(''),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date').notNull(),
+    minutesPerDay: integer('minutes_per_day'),
+  },
+  (e) => [
+    index('planner_event_workspace_dates_idx').on(e.workspaceId, e.startDate, e.endDate),
+    index('planner_event_user_idx').on(e.userId),
+    check('planner_event_assignee_check', sql`${e.userId} is not null or ${e.type} = 'holiday'`),
+    check('planner_event_dates_check', sql`${e.startDate} <= ${e.endDate}`),
+    check('planner_event_minutes_check', sql`${e.minutesPerDay} between 1 and 1440`),
+  ],
+);
+
 // Instance-wide secrets, the encrypted counterpart of app_setting. One row per key
 // (e.g. 'auth.email' for the instance mail provider); the value is a JSON blob
 // encrypted as a whole, so a key can hold several credentials. `redacted` mirrors the

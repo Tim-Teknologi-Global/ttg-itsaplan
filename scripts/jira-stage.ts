@@ -6,19 +6,20 @@ import { downloadJiraFile, jiraRows, type JiraFile, type JiraIssue } from './jir
 
 export async function stageIssue(
   dir: string,
+  site: string,
   issue: JiraIssue,
   onDownloadError?: (file: JiraFile, error: unknown) => Promise<void>,
 ) {
   const details: JiraDetails = {
-    comments: await Array.fromAsync(jiraRows(`issue/${issue.id}/comment`, 'comments')),
-    worklogs: await Array.fromAsync(jiraRows(`issue/${issue.id}/worklog`, 'worklogs')),
-    changes: await Array.fromAsync(jiraRows(`issue/${issue.id}/changelog`, 'values', 3)),
+    comments: await Array.fromAsync(jiraRows(`issue/${issue.id}/comment`, 'comments', 2, '', site)),
+    worklogs: await Array.fromAsync(jiraRows(`issue/${issue.id}/worklog`, 'worklogs', 2, '', site)),
+    changes: await Array.fromAsync(jiraRows(`issue/${issue.id}/changelog`, 'values', 3, '', site)),
   };
   await Bun.write(join(dir, `${encodeURIComponent(issue.id)}.json`), JSON.stringify(details));
   for (const file of issue.fields.attachment) {
     let blob: Blob;
     try {
-      blob = await downloadJiraFile(file);
+      blob = await downloadJiraFile(file, site);
     } catch (error) {
       if (!onDownloadError) throw error;
       await onDownloadError(file, error);

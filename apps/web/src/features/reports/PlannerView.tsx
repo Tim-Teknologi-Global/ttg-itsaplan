@@ -14,6 +14,8 @@ import {
   getPlanner,
   getPlannerDiscovery,
   type PlannerIssue,
+  type PlannerEvent,
+  type PlannerEventInput,
 } from '@/lib/api/endpoints/reports';
 import { useUpdateIssue } from '@/services/issues.service';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -24,6 +26,7 @@ import Avatar from '@/components/common/Avatar';
 import ResizeGrip from '@/components/common/ResizeGrip';
 import { inlineSign } from '@/utils/inlineSign';
 import { Button } from '@/components/ui/button';
+import { usePlannerEvents } from '@/services/plannerEvents.service';
 import { Input } from '@/components/ui/input';
 import { localDateKey, validReportRange } from './utils/reportDates';
 import {
@@ -41,11 +44,14 @@ import { usePlannerDrag } from './usePlannerDrag';
 import type { Schedule } from './utils/plannerSchedule';
 
 import PlannerCreate from './components/PlannerCreate';
+import PlannerEventDialog from './components/PlannerEventDialog';
+import PlannerEventCard from './components/PlannerEventCard';
 
 const unscheduled = (item: PlannerIssue) =>
   (!item.startDate && !item.dueDate) ||
   (!!item.startDate && !!item.dueDate && item.startDate > item.dueDate);
 const maxDays = 366;
+const holidaysLane = '__workspace_holidays';
 
 export default function PlannerView({
   workspaceId,
@@ -82,6 +88,20 @@ export default function PlannerView({
     enabled: active && valid && !!session,
     retry: false,
   });
+  const plannerEvents = usePlannerEvents(
+    workspaceId,
+    session?.user.id,
+    canViewAll,
+    from,
+    to,
+    active && valid,
+  );
+  const [eventDraft, setEventDraft] = useState<{
+    day: string;
+    userId: string;
+    event?: PlannerEvent;
+    initialType?: PlannerEventInput['type'];
+  }>();
   const scopes = query.data?.projectIds.join(',') ?? '';
   useEffect(() => {
     if (!active || !scopes) return;
@@ -173,7 +193,6 @@ export default function PlannerView({
   const createProjects = choices.filter(
     (choice) => choice.canCreate && (!project || selectedProjects.includes(String(choice.id))),
   );
-  const canCreate = createProjects.length > 0;
   const assignees = query.data?.assignees ?? [];
   const avatars = new Map(assignees.map(({ id, image }) => [id, image]));
   function projectsForCreation(id?: string | null) {
@@ -189,8 +208,11 @@ export default function PlannerView({
       )
       .map(({ id, name }) => [id, name]),
   );
+  if (!project) {
+    for (const person of plannerEvents.data?.people ?? []) people.set(person.userId, person.name);
+  }
   if (canViewAll) people.set('', t('unassigned'));
-  else if (session) people.set(session.user.id, session.user.name);
+  if (session && !project) people.set(session.user.id, session.user.name);
   const items = all.filter(
     (item) =>
       (!project || selectedProjects.includes(String(item.projectId))) &&
@@ -275,7 +297,15 @@ export default function PlannerView({
     if (!buckets.has(item.projectId)) buckets.set(item.projectId, []);
     buckets.get(item.projectId)!.push(item);
   }
-  const lanes = new Map<string, PlannerIssue[]>();
+  const lanes = new Map<string, (PlannerIssue | (PlannerEvent & { dueDate: string }))[]>();
+  for (const event of plannerEvents.data?.events ?? []) {
+    if (event.userId === null) {
+      people.set(holidaysLane, t('events.holidays'));
+      const group = lanes.get(holidaysLane) ?? [];
+      group.push({ ...event, dueDate: event.endDate });
+      lanes.set(holidaysLane, group);
+    }
+  }
   for (const id of people.keys()) {
     if (!canViewAll || !assignee || selectedAssignees.includes(id || '__unassigned'))
       lanes.set(id, []);
@@ -286,6 +316,15 @@ export default function PlannerView({
     if (!lanes.has(id)) lanes.set(id, []);
     people.set(id, item.assigneeName ?? people.get(id) ?? t('unassigned'));
     lanes.get(id)!.push(item);
+  }
+  for (const event of plannerEvents.data?.events ?? []) {
+    const id = event.userId;
+    if (!id || (project && !people.has(id)) || (assignee && !selectedAssignees.includes(id)))
+      continue;
+    if (!people.has(id)) people.set(id, event.userName ?? '');
+    const group = lanes.get(id) ?? [];
+    group.push({ ...event, dueDate: event.endDate });
+    lanes.set(id, group);
   }
   const selectClass = 'h-9 max-w-52 rounded-md border bg-background px-2 text-sm';
   return (
@@ -383,17 +422,19 @@ export default function PlannerView({
           />
         )}
         <Button
+          disabled={!session || !valid}
           onClick={() => {
             let assigneeUserId: string | null | undefined;
-            if (selectedAssignees.length === 1) {
-              if (assignee === '__unassigned') assigneeUserId = null;
-              else if (projectsForCreation(assignee).length) assigneeUserId = assignee;
-            }
-            setDraft({ day: today, assigneeUserId });
+            if (assignee === '__unassigned') assigneeUserId = null;
+            else if (
+              selectedAssignees.length === 1 &&
+              (projectsForCreation(assignee).length || canCreateLaneEvent(assignee))
+            )
+              assigneeUserId = assignee;
+            setDraft({ day: today < from || today > to ? from : today, assigneeUserId });
           }}
-          disabled={!canCreate}
         >
-          <Plus className="size-4" /> {t('newTask')}
+          <Plus className="size-4" /> {t('events.newItem')}
         </Button>
         <Button
           variant="outline"
@@ -410,6 +451,11 @@ export default function PlannerView({
           <RefreshCw className="size-4" /> {t('refresh')}
         </Button>
       </div>
+      {plannerEvents.isError && (
+        <p role="alert" className="text-sm">
+          {t('events.loadError')}
+        </p>
+      )}
       {!valid ? (
         <p role="alert">{t('invalidRange', { maxDays })}</p>
       ) : query.isPending ? (
@@ -554,7 +600,7 @@ export default function PlannerView({
                 return (
                   <div
                     key={id}
-                    data-planner-lane={id}
+                    data-planner-lane={id === holidaysLane ? undefined : id}
                     className="col-span-full grid grid-cols-subgrid border-b"
                     style={{
                       gridTemplateRows: `repeat(${height - 1}, minmax(2.75rem, auto)) 2.75rem`,
@@ -566,7 +612,7 @@ export default function PlannerView({
                       style={{ gridColumn: 1, gridRow: `1 / span ${height}` }}
                     >
                       <div className="flex items-center gap-2">
-                        {id && (
+                        {id && id !== holidaysLane && (
                           <Avatar
                             name={people.get(id) ?? ''}
                             image={avatars.get(id)}
@@ -575,15 +621,22 @@ export default function PlannerView({
                         )}
                         <span className="truncate">{people.get(id)}</span>
                       </div>
-                      <span className="text-xs font-normal text-muted-foreground">
-                        {t('issues', { count: rows.length })}
-                      </span>
+                      {id !== holidaysLane && (
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {t('issues', {
+                            count: group.filter((item) => !('endDate' in item)).length,
+                          })}
+                        </span>
+                      )}
                     </div>
                     {dayColumns.map(({ day, date, weekend }, index) => (
                       <button
                         key={day}
                         type="button"
-                        disabled={!projectsForCreation(id).length}
+                        disabled={
+                          id === holidaysLane ||
+                          (!projectsForCreation(id).length && !canCreateLaneEvent(id))
+                        }
                         aria-label={t('createOnDay', {
                           person: people.get(id) ?? t('unassigned'),
                           day: format.format(date),
@@ -597,18 +650,34 @@ export default function PlannerView({
                     ))}
                     {rows.map(({ item, start, end, lane }) => (
                       <div
-                        key={item.id}
+                        key={'endDate' in item ? `event-${item.id}` : `issue-${item.id}`}
                         className="z-[1] m-0.5 min-w-0 self-start"
                         style={{
                           gridColumn: `${plannerDayCount(from, start) + 1} / span ${plannerDayCount(start, end)}`,
                           gridRow: lane + 1,
                         }}
                       >
-                        {card(
-                          item,
-                          false,
-                          start !== (item.startDate ?? item.dueDate),
-                          end !== (item.dueDate ?? item.startDate),
+                        {'endDate' in item ? (
+                          <PlannerEventCard
+                            event={item}
+                            onEdit={
+                              session && (canViewAll || item.userId === session.user.id)
+                                ? () =>
+                                    setEventDraft({
+                                      day: item.startDate,
+                                      userId: item.userId ?? session.user.id,
+                                      event: item,
+                                    })
+                                : undefined
+                            }
+                          />
+                        ) : (
+                          card(
+                            item,
+                            false,
+                            start !== (item.startDate ?? item.dueDate),
+                            end !== (item.dueDate ?? item.startDate),
+                          )
                         )}
                       </div>
                     ))}
@@ -677,15 +746,23 @@ export default function PlannerView({
           onSave={(next) => save(editing, next)}
         />
       )}
-      {draft && projectsForCreation(draft.assigneeUserId).length > 0 && (
+      {eventDraft && session && (
+        <PlannerEventDialog
+          workspaceId={workspaceId}
+          {...eventDraft}
+          people={canViewAll ? plannerEvents.data?.people : undefined}
+          onClose={() => setEventDraft(undefined)}
+        />
+      )}
+      {draft && session && (
         <PlannerCreate
           projects={projectsForCreation(draft.assigneeUserId)}
-          projectId={selectedProjects.length === 1 ? Number(project) : undefined}
           defaults={{
             startDate: draft.day,
             dueDate: draft.day,
             assigneeUserId: draft.assigneeUserId,
           }}
+          onNewEvent={(type) => openNewEvent(type, draft.day, draft.assigneeUserId)}
           onClose={() => setDraft(null)}
           onCreated={() => {
             setDraft(null);
@@ -695,6 +772,28 @@ export default function PlannerView({
       )}
     </section>
   );
+
+  function canCreateLaneEvent(id: string) {
+    return (
+      !!id &&
+      (id === session?.user.id ||
+        (canViewAll && !!plannerEvents.data?.people.some(({ userId }) => userId === id)))
+    );
+  }
+
+  function openNewEvent(
+    initialType: PlannerEventInput['type'],
+    day: string,
+    assigneeId?: string | null,
+  ) {
+    if (!session) return;
+    setDraft(null);
+    setEventDraft({
+      day,
+      initialType,
+      userId: assigneeId && canCreateLaneEvent(assigneeId) ? assigneeId : session.user.id,
+    });
+  }
 
   async function exportIssues() {
     if (exportPending.current) return;

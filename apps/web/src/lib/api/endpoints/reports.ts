@@ -1,5 +1,52 @@
 import { API_URL, apiFailure, request } from '@/lib/api/core/client';
 
+export const plannerEventTypes = [
+  'booking',
+  'placeholder',
+  'note',
+  'day_off',
+  'sick_leave',
+  'vacation',
+  'holiday',
+] as const;
+
+export interface PlannerEventInput {
+  userId: string | null;
+  type: (typeof plannerEventTypes)[number];
+  title: string;
+  startDate: string;
+  endDate: string;
+  minutesPerDay: number | null;
+}
+
+export interface PlannerEvent extends PlannerEventInput {
+  id: number;
+  userName: string | null;
+}
+
+export interface PlannerEvents {
+  events: PlannerEvent[];
+  people: { userId: string; name: string }[];
+}
+
+const plannerEventsPath = (workspaceId: number) =>
+  `/workspaces/${workspaceId}/reports/planner/events`;
+
+export const getPlannerEvents = (workspaceId: number, from: string, to: string) =>
+  request<PlannerEvents>(`${plannerEventsPath(workspaceId)}?${params({ from, to })}`);
+
+export const savePlannerEvent = (workspaceId: number, input: PlannerEventInput, id?: number) =>
+  request<{ id: number }>(
+    id === undefined ? plannerEventsPath(workspaceId) : `${plannerEventsPath(workspaceId)}/${id}`,
+    {
+      method: id === undefined ? 'POST' : 'PUT',
+      body: JSON.stringify(input),
+    },
+  );
+
+export const deletePlannerEvent = (workspaceId: number, id: number) =>
+  request<void>(`${plannerEventsPath(workspaceId)}/${id}`, { method: 'DELETE' });
+
 export interface TimesheetItem {
   userId: string;
   userName: string;

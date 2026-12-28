@@ -2,6 +2,8 @@ import { Elysia, t } from 'elysia';
 import { authContext } from '#shared/auth-context';
 import { requireUser } from '#shared/access';
 import { HttpError } from '#shared/lib';
+import { noContent } from '#shared/http';
+import { isMcpRequest, boundProjectIds } from '#shared/mcp-request';
 import { assertWorkspaceOpen } from '#shared/workspace-locks';
 import { getWorkspaceRole, seesWorkspace } from '#modules/workspaces/service';
 import { commonErrors } from '#shared/responses';
@@ -25,10 +27,24 @@ import { listAuthors, listTimesheet } from './service';
 import { exportTimesheet } from './export';
 import { plannerQuery, PlannerDiscoveryResponse, PlannerResponse } from './planner-model';
 import { plannerDiscovery, plannerIssues, plannerExport } from './planner';
+import {
+  PlannerEventInput,
+  PlannerEventsResponse,
+  plannerEventParams,
+} from './planner-events-model';
+import { listPlannerEvents, savePlannerEvent, deletePlannerEvent } from './planner-events';
+
+const savedEvent = t.Object({ id: t.Number() });
 
 export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Reports'] } })
   .use(authContext)
   .macro({
+    plannerEventAccess: {
+      beforeHandle({ request }) {
+        if (isMcpRequest(request.headers) || boundProjectIds(request.headers))
+          throw new HttpError(403, 'Planner events require workspace access');
+      },
+    },
     reportAccess: {
       async resolve({ params, user }) {
         const current = requireUser(user);
@@ -52,6 +68,64 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
       reportAccess: true,
       response: { 200: PlannerResponse, ...commonErrors },
       detail: { summary: 'Get workspace Planner issues' },
+    },
+  )
+  .get(
+    '/workspaces/:workspaceId/reports/planner/events',
+    ({ params, query, selfUserId, set }) => {
+      set.headers['cache-control'] = 'private, no-store';
+      return listPlannerEvents(params.workspaceId, query.from, query.to, selfUserId);
+    },
+    {
+      params: reportParams,
+      query: plannerQuery,
+      reportAccess: true,
+      plannerEventAccess: true,
+      response: { 200: PlannerEventsResponse, ...commonErrors },
+      detail: { summary: 'List workspace Planner events' },
+    },
+  )
+  .post(
+    '/workspaces/:workspaceId/reports/planner/events',
+    async ({ params, body, selfUserId, set }) => {
+      const event = await savePlannerEvent(params.workspaceId, body, selfUserId);
+      set.status = 201;
+      return event;
+    },
+    {
+      params: reportParams,
+      body: PlannerEventInput,
+      reportAccess: true,
+      plannerEventAccess: true,
+      response: { 201: savedEvent, ...commonErrors },
+      detail: { summary: 'Create a Planner event' },
+    },
+  )
+  .put(
+    '/workspaces/:workspaceId/reports/planner/events/:eventId',
+    ({ params, body, selfUserId }) =>
+      savePlannerEvent(params.workspaceId, body, selfUserId, params.eventId),
+    {
+      params: plannerEventParams,
+      body: PlannerEventInput,
+      reportAccess: true,
+      plannerEventAccess: true,
+      response: { 200: savedEvent, ...commonErrors },
+      detail: { summary: 'Update a Planner event' },
+    },
+  )
+  .delete(
+    '/workspaces/:workspaceId/reports/planner/events/:eventId',
+    async ({ params, selfUserId }) => {
+      await deletePlannerEvent(params.workspaceId, params.eventId, selfUserId);
+      return noContent();
+    },
+    {
+      params: plannerEventParams,
+      reportAccess: true,
+      plannerEventAccess: true,
+      response: { 204: t.Void(), ...commonErrors },
+      detail: { summary: 'Delete a Planner event' },
     },
   )
   .get(

@@ -24,8 +24,10 @@ export async function* plannerRows<T>(path: string, kind?: 'human', read = plann
   }
 }
 
-export async function verifyJiraAccount() {
-  const myself = (await (await jira('myself')).json()) as { emailAddress?: string };
+export async function verifyJiraAccount(site?: string) {
+  const myself = (await (await jira('myself', undefined, 2, site)).json()) as {
+    emailAddress?: string;
+  };
   verifyEmail(myself.emailAddress, env('JIRA_EMAIL'), 'JIRA_EMAIL');
 }
 
@@ -36,12 +38,18 @@ export async function localUsers(read = plannerRead) {
   return Array.fromAsync(plannerRows<LocalUser>('/god/users', 'human', read));
 }
 
-export async function destination(request: typeof planner) {
+export const migrationSites = [
+  { site: 'https://timtekno.atlassian.net', teamId: 1, teamName: 'TTG' },
+  { site: 'https://bitzania.atlassian.net', teamId: 2, teamName: 'Bitzania' },
+] as const;
+export type MigrationSite = (typeof migrationSites)[number];
+
+export async function destination(request: typeof planner, target: MigrationSite) {
   const users = await localUsers(request);
   const teams = await request<{ id: number; name: string; ref: string; role: string }[]>('/teams');
-  const team = teams.find(({ id, name }) => id === 1 && name === 'TTG');
+  const team = teams.find(({ id, name }) => id === target.teamId && name === target.teamName);
   if (!team || !['owner', 'manager'].includes(team.role)) {
-    throw new Error('The API key owner must own or manage TTG (#1)');
+    throw new Error(`The API key owner must own or manage ${target.teamName} (#${target.teamId})`);
   }
   const members = await Array.fromAsync(
     plannerRows<{ userId: string }>(`/teams/${team.id}/members`, 'human', request),

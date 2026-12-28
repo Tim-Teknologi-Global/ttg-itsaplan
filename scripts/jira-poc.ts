@@ -104,8 +104,13 @@ export function retryDelay(retryAfter: string | null, attempt: number, now = Dat
 }
 
 // Jira v2 returns description and comment text instead of Atlassian document trees.
-export async function jira(path: string, maxBytes = 16 * 1024 * 1024, version = 2) {
-  const site = env('JIRA_BASE_URL').replace(/\/$/, '');
+export async function jira(
+  path: string,
+  maxBytes = 16 * 1024 * 1024,
+  version = 2,
+  baseUrl = env('JIRA_BASE_URL'),
+) {
+  const site = baseUrl.replace(/\/$/, '');
   if (!/^https:\/\/[a-z0-9-]+\.atlassian\.net$/i.test(site)) {
     throw new Error('Expected https://your-site.atlassian.net');
   }
@@ -134,8 +139,8 @@ export async function jira(path: string, maxBytes = 16 * 1024 * 1024, version = 
   }
 }
 
-export async function findStartField() {
-  const fields = (await (await jira('field')).json()) as {
+export async function findStartField(site?: string) {
+  const fields = (await (await jira('field', undefined, 2, site)).json()) as {
     id: string;
     name: string;
     schema?: { type: string };
@@ -153,7 +158,7 @@ export async function findStartField() {
   return candidates[0]?.id as `customfield_${number}` | undefined;
 }
 
-export async function search(startField?: `customfield_${number}`, queryText = jql) {
+export async function search(startField?: `customfield_${number}`, queryText = jql, site?: string) {
   const issues: JiraIssue[] = [];
   const query = new URLSearchParams({
     jql: queryText,
@@ -161,7 +166,7 @@ export async function search(startField?: `customfield_${number}`, queryText = j
     maxResults: '50',
   });
   for (;;) {
-    const response = await jira(`search/jql?${query}`);
+    const response = await jira(`search/jql?${query}`, undefined, 2, site);
     const page = (await response.json()) as { issues: JiraIssue[]; nextPageToken?: string };
     issues.push(...page.issues);
     if (!page.nextPageToken) return issues;
@@ -257,13 +262,20 @@ export async function plannerRequest<T>(
   }
 }
 
-export async function* jiraRows<T>(path: string, key: string, version = 2, extra = '') {
+export async function* jiraRows<T>(
+  path: string,
+  key: string,
+  version = 2,
+  extra = '',
+  baseUrl?: string,
+) {
   let startAt = 0;
   for (;;) {
     const response = await jira(
       `${path}?startAt=${startAt}&maxResults=50${extra ? `&${extra}` : ''}`,
       undefined,
       version,
+      baseUrl,
     );
     const page = (await response.json()) as { total: number } & Record<string, unknown>;
     const rows = page[key] as T[];
@@ -294,8 +306,11 @@ export function worklogInput(log: JiraWorklog) {
   };
 }
 
-export async function downloadJiraFile(file: JiraIssue['fields']['attachment'][number]) {
-  const response = await jira(`attachment/content/${file.id}?redirect=false`, file.size);
+export async function downloadJiraFile(
+  file: JiraIssue['fields']['attachment'][number],
+  site?: string,
+) {
+  const response = await jira(`attachment/content/${file.id}?redirect=false`, file.size, 2, site);
   const blob = await response.blob();
   if (blob.size !== file.size) throw new Error(`Incomplete attachment ${file.id}`);
   return blob;

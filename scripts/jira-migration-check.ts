@@ -1,3 +1,4 @@
+import { accountOverrides, assigneeOverrides, jiraAccountsByEmail } from './jira-account-map.ts';
 import {
   jiraProjectKeys,
   localMatch,
@@ -172,9 +173,14 @@ async function main() {
   }
 
   console.log('\nJira users found in selected projects:');
+  const overrides = accountOverrides(jiraAccountsByEmail);
+  const assignees = assigneeOverrides();
   for (const person of people.values()) {
-    const user = localMatch(person, users);
+    const user = localMatch(person, users, overrides);
     const status = [];
+    if (person.accountId && assignees[person.accountId] !== overrides[person.accountId]) {
+      status.push(`assignment only: ${assignees[person.accountId]}`);
+    }
     if (person.active === false) status.push('inactive in Jira');
     if (!normalizeEmail(person.emailAddress)) status.push('Jira email unavailable');
     else if (!user) status.push("no unique It's a Plan match");

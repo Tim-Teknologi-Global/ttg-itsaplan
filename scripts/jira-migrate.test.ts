@@ -1,15 +1,27 @@
 import { expect, test } from 'bun:test';
 import {
+  destinationKey,
   migrationOrigin,
   importBatch,
   invalidDueDate,
   migrationQuery,
   projectMembers,
+  replacementTargets,
 } from './jira-migrate.ts';
-import { localMatch } from './jira-migration-common.ts';
+import { localMatch, migrationSites } from './jira-migration-common.ts';
 import { projectsToReplace, retryDelay } from './jira-poc.ts';
-import { accountOverrides } from './jira-account-map.ts';
+import { accountOverrides, assigneeOverrides, jiraAccountsByEmail } from './jira-account-map.ts';
 import { historyAction } from './jira-migration-db.ts';
+
+test('shares Jira identities across sites and keeps dev fallback out of authorship', () => {
+  const assignments = assigneeOverrides();
+  const authors = accountOverrides(jiraAccountsByEmail);
+  expect(assignments['712020:05de67d6-7011-47a7-bca5-59bcefd4c0c5']).toBe('daniel@timtekno.id');
+  expect(assignments['5f0085442a72950bbfc2ee0f']).toBe('hudsonkarana86@gmail.com');
+  expect(assignments['5fa2ecb2248fc30078b48041']).toBe('dev@timtekno.id');
+  expect(authors['5fa2ecb2248fc30078b48041']).toBeUndefined();
+  expect(assignments['unknown']).toBeUndefined();
+});
 
 test('omits only due dates earlier than a known start date', () => {
   expect(invalidDueDate('2026-12-18', '2026-12-17')).toBe(true);
@@ -18,10 +30,27 @@ test('omits only due dates earlier than a known start date', () => {
   expect(invalidDueDate(undefined, '2026-12-17')).toBe(false);
 });
 
-test('full migration removes the date filter but keeps the selected projects', () => {
-  const scope = 'project IN (AICHAT, GEN, IAP, INFO, IP2, IUPS, IWR, TUR, VI)';
-  expect(migrationQuery(true)).toBe(`${scope} ORDER BY updated DESC, key ASC`);
-  expect(migrationQuery(false)).toStartWith(`${scope} AND updated >= -7d`);
+test('scopes the migration to discovered projects and quotes reserved JQL words', () => {
+  const keys = ['IG', 'ON', 'UFI'];
+  const scope = 'project IN ("IG", "ON", "UFI")';
+  expect(migrationQuery(true, keys)).toBe(`${scope} ORDER BY updated DESC, key ASC`);
+  expect(migrationQuery(false, keys)).toStartWith(`${scope} AND updated >= -7d`);
+  expect(() => migrationQuery(true, [])).toThrow();
+  expect(() => migrationQuery(true, ['GEN) OR 1'])).toThrow();
+});
+
+test('routes sites to separate teams and preserves the native UFI project', () => {
+  const [ttg, bitzania] = migrationSites;
+  expect(ttg).toEqual({ site: 'https://timtekno.atlassian.net', teamId: 1, teamName: 'TTG' });
+  expect(bitzania).toEqual({
+    site: 'https://bitzania.atlassian.net',
+    teamId: 2,
+    teamName: 'Bitzania',
+  });
+  expect(destinationKey(ttg, 'IG')).toBe('IG');
+  expect(destinationKey(bitzania, 'IG')).toBe('IG');
+  expect(destinationKey(bitzania, 'UFI')).toBe('BZUFI');
+  expect(destinationKey(ttg, 'UFI')).toBe('UFI');
 });
 
 test('maps native history and leaves worklog changes to the worklog importer', () => {
@@ -109,6 +138,18 @@ test('grants membership once per mapped assignee in the current project', () => 
   const issues = [{ key: 'GEN-1' }, { key: 'GEN-2' }, { key: 'GEN-3' }];
   expect(projectMembers(issues, matches)).toEqual([assignee]);
   expect(projectMembers([{ key: 'IAP-1' }], matches)).toEqual([other]);
+});
+
+test('only replaces non-empty imports with a matching key and name', () => {
+  const existing = [{ key: 'GEN', name: '[2026] General' }];
+  const project = { name: '[2026] General', issues: [{}] };
+  expect(replacementTargets(new Map([['GEN', project]]), existing, true)).toEqual(existing);
+  expect(() => replacementTargets(new Map([['OTHER', project]]), existing, true)).toThrow(
+    'name-only',
+  );
+  expect(() =>
+    replacementTargets(new Map([['GEN', { ...project, issues: [] }]]), existing, true),
+  ).toThrow('empty');
 });
 
 test('replaces prefixed projects without targeting the original project', () => {
