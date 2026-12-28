@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import {
-  hostedMigrationOrigin,
+  migrationOrigin,
   importBatch,
+  invalidDueDate,
   migrationQuery,
   projectMembers,
 } from './jira-migrate.ts';
@@ -9,6 +10,13 @@ import { localMatch } from './jira-migration-common.ts';
 import { projectsToReplace, retryDelay } from './jira-poc.ts';
 import { accountOverrides } from './jira-account-map.ts';
 import { historyAction } from './jira-migration-db.ts';
+
+test('omits only due dates earlier than a known start date', () => {
+  expect(invalidDueDate('2026-12-18', '2026-12-17')).toBe(true);
+  expect(invalidDueDate('2026-12-18', '2026-12-18')).toBe(false);
+  expect(invalidDueDate('2026-12-18', '2026-12-19')).toBe(false);
+  expect(invalidDueDate(undefined, '2026-12-17')).toBe(false);
+});
 
 test('full migration removes the date filter but keeps the selected projects', () => {
   const scope = 'project IN (AICHAT, GEN, IAP, INFO, IP2, IUPS, IWR, TUR, VI)';
@@ -61,11 +69,13 @@ test('honors Retry-After seconds and dates with exponential fallback', () => {
   expect(retryDelay(null, 3)).toBe(8_000);
 });
 
-test('accepts only the confirmed hosted TTG API for migration', () => {
+test('accepts only loopback and the confirmed hosted TTG API for migration', () => {
   const origin = 'https://api-itsaplan.backstage.my.id';
-  expect(hostedMigrationOrigin(`${origin}/`)).toBe(origin);
-  expect(() => hostedMigrationOrigin('http://api-itsaplan.backstage.my.id')).toThrow('API_URL');
-  expect(() => hostedMigrationOrigin(`${origin}.example.com`)).toThrow('API_URL');
+  expect(migrationOrigin(`${origin}/`)).toBe(origin);
+  expect(migrationOrigin('http://127.0.0.1:3000')).toBe('http://127.0.0.1:3000');
+  expect(() => migrationOrigin('http://api-itsaplan.backstage.my.id')).toThrow('API_URL');
+  expect(() => migrationOrigin(`${origin}.example.com`)).toThrow('API_URL');
+  expect(() => migrationOrigin('http://localhost:3000/api')).toThrow('API_URL');
 });
 
 test('supports multiple Jira accounts for one email and rejects duplicate IDs', () => {

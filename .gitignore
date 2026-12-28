@@ -18,7 +18,8 @@ build
 .env.*.local
 .env.test
 jira-attachment-errors-*.jsonl
-
+/.temp/
+.secret
 # logs
 *.log
 npm-debug.log*
