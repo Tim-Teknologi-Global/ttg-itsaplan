@@ -502,18 +502,28 @@ export async function createImportProject(
   request = planner,
 ) {
   const { id, ref } = await request<{ id: number; ref: string }>(teamProjects, { key, name });
-  const path = `/projects/${encodeURIComponent(ref)}`;
-  const { columns, assignees, project } = await request<{
-    columns: Column[];
-    assignees: { userId: string; canAssign: boolean; kind: string }[];
-    project: { pointsEstimateEnabled: boolean; timeEstimateEnabled: boolean };
-  }>(path);
+  const result = await loadImportProject({ id, ref }, request);
+  const { path, project } = result;
   await request(
     `${path}/settings/estimates`,
     { points: project.pointsEstimateEnabled, time: project.timeEstimateEnabled, logging: true },
     'PATCH',
   );
-  return { id, path, ref, columns, assignees };
+  return result;
+}
+
+export async function loadImportProject(
+  { id, ref }: { id: number; ref: string },
+  request = planner,
+) {
+  const path = `/projects/${encodeURIComponent(ref)}`;
+  const { columns, assignees, project } = await request<{
+    columns: Column[];
+    assignees: { userId: string; canAssign: boolean; kind: string }[];
+    project: { id: number; pointsEstimateEnabled: boolean; timeEstimateEnabled: boolean };
+  }>(path);
+  if (project.id !== id) throw new Error(`Unexpected project for ${ref}`);
+  return { id, path, ref, columns, assignees, project };
 }
 
 if (import.meta.main) await main();

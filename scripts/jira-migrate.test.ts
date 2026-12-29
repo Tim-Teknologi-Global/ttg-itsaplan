@@ -6,7 +6,8 @@ import {
   invalidDueDate,
   migrationQuery,
   projectMembers,
-  replacementTargets,
+  missingIssues,
+  importTitle,
 } from './jira-migrate.ts';
 import { localMatch, migrationSites } from './jira-migration-common.ts';
 import { projectsToReplace, retryDelay } from './jira-poc.ts';
@@ -140,16 +141,17 @@ test('grants membership once per mapped assignee in the current project', () => 
   expect(projectMembers([{ key: 'IAP-1' }], matches)).toEqual([other]);
 });
 
-test('only replaces non-empty imports with a matching key and name', () => {
-  const existing = [{ key: 'GEN', name: '[2026] General' }];
-  const project = { name: '[2026] General', issues: [{}] };
-  expect(replacementTargets(new Map([['GEN', project]]), existing, true)).toEqual(existing);
-  expect(() => replacementTargets(new Map([['OTHER', project]]), existing, true)).toThrow(
-    'name-only',
-  );
-  expect(() =>
-    replacementTargets(new Map([['GEN', { ...project, issues: [] }]]), existing, true),
-  ).toThrow('empty');
+test('skips legacy and year-prefixed Jira keys within the current project only', () => {
+  const issues = ['UFI-1', 'UFI-2', 'UFI-11', 'UFI-11'].map((key) => ({ key }));
+  const existing = [
+    { title: '[UFI-1] Locally edited' },
+    { title: '[2026] [UFI-2] Imported' },
+    { title: 'Reference to [UFI-11]' },
+  ];
+  expect(missingIssues(issues, existing)).toEqual([{ key: 'UFI-11' }]);
+  expect(importTitle('[UFI-11] New')).toBe('[2026] [UFI-11] New');
+  expect(missingIssues(issues, [...existing, { title: importTitle('[UFI-11] New') }])).toEqual([]);
+  expect(missingIssues(issues, [])).toHaveLength(3);
 });
 
 test('replaces prefixed projects without targeting the original project', () => {
