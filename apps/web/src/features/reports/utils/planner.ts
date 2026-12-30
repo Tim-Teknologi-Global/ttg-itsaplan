@@ -21,20 +21,33 @@ export function presetRange(day: string, preset: Exclude<PlannerPreset, 'custom'
   return { from, to: shiftPlannerDay(from, count - 1) };
 }
 
-export function stackPlannerItems<T extends PlannerSpan>(items: T[], from: string, to: string) {
-  const ends: string[] = [];
+export function stackPlannerItems<T extends PlannerSpan>(
+  items: T[],
+  from: string,
+  to: string,
+  heightOf: (item: T) => number,
+) {
+  const bottoms = Array<number>(plannerDayCount(from, to)).fill(0);
   const sorted = items
     .flatMap((item) => {
       const start = item.startDate ?? item.dueDate;
       const end = item.dueDate ?? item.startDate;
       if (!start || !end || end < start || end < from || start > to) return [];
-      return [{ item, start: start < from ? from : start, end: end > to ? to : end }];
+      return [
+        {
+          item,
+          start: start < from ? from : start,
+          end: end > to ? to : end,
+          days: plannerDayCount(start, end),
+        },
+      ];
     })
-    .sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+    .sort((a, b) => b.days - a.days || a.start.localeCompare(b.start));
   return sorted.map(({ item, start, end }) => {
-    const free = ends.findIndex((last) => last < start);
-    const lane = free < 0 ? ends.length : free;
-    ends[lane] = end;
-    return { item, start, end, lane };
+    const first = plannerDayCount(from, start) - 1;
+    const afterLast = plannerDayCount(from, end);
+    const top = Math.max(...bottoms.slice(first, afterLast));
+    bottoms.fill(top + heightOf(item) + 4, first, afterLast);
+    return { item, start, end, top };
   });
 }

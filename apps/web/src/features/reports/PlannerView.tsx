@@ -31,6 +31,7 @@ import { usePlannerEvents } from '@/services/plannerEvents.service';
 import { useTeamsQuery } from '@/services/teams.service';
 import { Input } from '@/components/ui/input';
 import { localDateKey, validReportRange } from './utils/reportDates';
+import { usePlannerCardHeights } from './hooks/usePlannerCardHeights';
 import {
   plannerDayCount,
   plannerPresets,
@@ -144,6 +145,7 @@ export default function PlannerView({
   const [pending, setPending] = useState(false);
   const saving = useRef(false);
   const calendar = useRef<HTMLDivElement>(null);
+  const { heights, measureCard } = usePlannerCardHeights();
   const qc = useQueryClient();
   const mutation = useUpdateIssue(null);
   const paging = usePaging(25);
@@ -643,21 +645,25 @@ export default function PlannerView({
                 </div>
               ))}
               {[...lanes].map(([id, group]) => {
-                const rows = stackPlannerItems(group, from, to);
-                const height = rows.reduce((max, row) => Math.max(max, row.lane + 1), 1) + 1;
+                const cardKey = (item: (typeof group)[number]) =>
+                  'endDate' in item ? `event-${item.id}-${item.startDate}` : `issue-${item.id}`;
+                const heightOf = (item: (typeof group)[number]) => heights.get(cardKey(item)) ?? 40;
+                const rows = stackPlannerItems(group, from, to, heightOf);
+                const contentHeight = rows.reduce(
+                  (max, { item, top }) => Math.max(max, top + heightOf(item)),
+                  0,
+                );
                 return (
                   <div
                     key={id}
                     data-planner-lane={id === holidaysLane ? undefined : id}
-                    className="col-span-full grid grid-cols-subgrid border-b"
-                    style={{
-                      gridTemplateRows: `repeat(${height - 1}, minmax(2.75rem, auto)) 2.75rem`,
-                    }}
+                    className="relative col-span-full grid grid-cols-subgrid border-b"
+                    style={{ minHeight: `calc(${contentHeight}px + 2.75rem)` }}
                   >
                     <div
                       data-planner-person
                       className="sticky start-0 z-10 truncate border-e bg-background p-2 text-sm font-medium"
-                      style={{ gridColumn: 1, gridRow: `1 / span ${height}` }}
+                      style={{ gridColumn: 1, gridRow: 1 }}
                     >
                       <div className="flex items-center gap-2">
                         {id && id !== holidaysLane && (
@@ -691,23 +697,21 @@ export default function PlannerView({
                           day: format.format(date),
                         })}
                         className={`group flex items-end justify-center border-e p-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary enabled:hover:bg-accent ${dragTarget?.day === day && dragTarget.assignee === (id || null) ? 'bg-primary/20 ring-1 ring-primary ring-inset' : day === today ? 'bg-sky-100/70 dark:bg-sky-950/60' : weekend ? 'bg-muted/60' : ''}`}
-                        style={{ gridColumn: index + 2, gridRow: `1 / span ${height}` }}
+                        style={{ gridColumn: index + 2, gridRow: 1 }}
                         onClick={() => setDraft({ day, assigneeUserId: id || null })}
                       >
                         <Plus className="size-4 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-disabled:hidden" />
                       </button>
                     ))}
-                    {rows.map(({ item, start, end, lane }) => (
+                    {rows.map(({ item, start, end, top }) => (
                       <div
-                        key={
-                          'endDate' in item
-                            ? `event-${item.id}-${item.startDate}`
-                            : `issue-${item.id}`
-                        }
-                        className="z-[1] m-0.5 min-w-0 self-start"
+                        key={cardKey(item)}
+                        data-planner-card={cardKey(item)}
+                        ref={measureCard}
+                        className="absolute inset-x-0.5 z-[1] min-w-0"
                         style={{
                           gridColumn: `${plannerDayCount(from, start) + 1} / span ${plannerDayCount(start, end)}`,
-                          gridRow: lane + 1,
+                          top: top + 2,
                         }}
                       >
                         {'busy' in item ? (
@@ -749,10 +753,9 @@ export default function PlannerView({
                           start <= end && (
                             <div
                               aria-hidden="true"
-                              className="pointer-events-none z-[2] m-0.5 rounded border-2 border-dashed border-primary bg-primary/15"
+                              className="pointer-events-none absolute inset-x-0.5 bottom-0.5 z-[2] h-10 rounded border-2 border-dashed border-primary bg-primary/15"
                               style={{
                                 gridColumn: `${plannerDayCount(from, start) + 1} / span ${plannerDayCount(start, end)}`,
-                                gridRow: height,
                               }}
                             />
                           )
