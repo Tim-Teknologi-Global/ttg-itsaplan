@@ -1870,6 +1870,13 @@
       "when": 1798618036647,
       "tag": "0266_sudden_firelord",
       "breakpoints": true
+    },
+    {
+      "idx": 267,
+      "version": "7",
+      "when": 1798623202672,
+      "tag": "0267_warm_elektra",
+      "breakpoints": true
     }
   ]
 }

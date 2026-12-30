@@ -2811,6 +2811,23 @@ export const issueChecklistItem = pgTable(
 // is stored, since two numbers kept next to the entries drift apart. Each entry
 // belongs to the member who logged it, so several people log their own days on the
 // same issue and one member's correction never overwrites another's.
+export const projectReportMultiplier = pgTable(
+  'project_report_multiplier',
+  {
+    projectId: integer('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    multiplier: numeric('multiplier', { precision: 8, scale: 2 }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.userId] }),
+    check('project_report_multiplier_positive', sql`${t.multiplier} >= 0`),
+  ],
+);
+
 export const issueWorklog = pgTable(
   'issue_worklog',
   {

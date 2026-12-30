@@ -6,8 +6,16 @@ import { noContent } from '#shared/http';
 import { HttpError } from '#shared/lib';
 import { paginate } from '#shared/pagination';
 import { accessErrors, errors } from '#shared/responses';
-import { isMcpRequest } from '#shared/mcp-request';
+import { boundProjectIds, isMcpRequest } from '#shared/mcp-request';
 import { mcpTool } from '#mcp/generate';
+import {
+  developmentReport,
+  reportProjects,
+  saveMultipliers,
+  weeklyReport,
+} from './manager-reports';
+import { developmentXlsx, weeklyDocx } from './manager-report-export';
+import { developmentReportBody, multiplierBody, weeklyReportBody } from './manager-report-model';
 import {
   ProjectResponse,
   copyProjectBody,
@@ -80,6 +88,96 @@ async function requireTeamProject(teamId: number, projectId: number): Promise<vo
 export const teamRoutes = new Elysia({ name: 'teams', detail: { tags: ['Teams'] } })
   .use(authContext)
   .use(guards)
+  .macro({
+    managerReportAccess: {
+      beforeHandle({ request, set }) {
+        if (isMcpRequest(request.headers) || boundProjectIds(request.headers))
+          throw new HttpError(403, 'Manager reports require team access');
+        set.headers['cache-control'] = 'private, no-store';
+      },
+    },
+  })
+  .get('/teams/:teamId/reports/manager', ({ membership }) => reportProjects(membership.teamId), {
+    teamManager: true,
+    managerReportAccess: true,
+    params: teamParams,
+    detail: { summary: 'List manager report projects' },
+  })
+  .post(
+    '/teams/:teamId/reports/manager/development',
+    ({ membership, body }) => developmentReport(membership.teamId, body),
+    {
+      teamManager: true,
+      managerReportAccess: true,
+      params: teamParams,
+      body: developmentReportBody,
+      detail: { summary: 'Preview development report' },
+    },
+  )
+  .post(
+    '/teams/:teamId/reports/manager/development/export',
+    async ({ membership, body, set }) => {
+      const report = await developmentReport(membership.teamId, body);
+      set.headers['content-type'] =
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      set.headers['content-disposition'] = 'attachment; filename="development-report.xlsx"';
+      return await developmentXlsx(report, body.from, body.to);
+    },
+    {
+      teamManager: true,
+      managerReportAccess: true,
+      params: teamParams,
+      body: developmentReportBody,
+      detail: { summary: 'Export development report' },
+    },
+  )
+  .put(
+    '/teams/:teamId/reports/manager/development/multipliers',
+    async ({ membership, body }) => {
+      await saveMultipliers(membership.teamId, body.projectId, body.multipliers);
+      return noContent();
+    },
+    {
+      teamManager: true,
+      managerReportAccess: true,
+      params: teamParams,
+      body: multiplierBody,
+      detail: { summary: 'Save development report multipliers' },
+    },
+  )
+  .post(
+    '/teams/:teamId/reports/manager/weekly',
+    ({ membership, body, user }) =>
+      weeklyReport(membership.teamId, user?.name ?? requireUser(user).id, body),
+    {
+      teamManager: true,
+      managerReportAccess: true,
+      params: teamParams,
+      body: weeklyReportBody,
+      detail: { summary: 'Preview weekly PM report' },
+    },
+  )
+  .post(
+    '/teams/:teamId/reports/manager/weekly/export',
+    async ({ membership, body, user, set }) => {
+      const report = await weeklyReport(
+        membership.teamId,
+        user?.name ?? requireUser(user).id,
+        body,
+      );
+      set.headers['content-type'] =
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      set.headers['content-disposition'] = 'attachment; filename="weekly-pm-report.docx"';
+      return await weeklyDocx(report);
+    },
+    {
+      teamManager: true,
+      managerReportAccess: true,
+      params: teamParams,
+      body: weeklyReportBody,
+      detail: { summary: 'Export weekly PM report' },
+    },
+  )
 
   .get(
     '/teams',
