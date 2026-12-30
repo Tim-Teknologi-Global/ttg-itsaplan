@@ -14,6 +14,8 @@ import { usePlannerEventActions } from '@/services/plannerEvents.service';
 
 export default function PlannerEventDialog({
   workspaceId,
+  teamId,
+  teams,
   event,
   initialType = 'day_off',
   day,
@@ -22,6 +24,8 @@ export default function PlannerEventDialog({
   onClose,
 }: {
   workspaceId: number;
+  teamId?: number;
+  teams: { id: number; name: string }[];
   event?: PlannerEvent;
   initialType?: PlannerEventInput['type'];
   day: string;
@@ -32,19 +36,29 @@ export default function PlannerEventDialog({
   const t = useTranslations('reports.planner.events');
   const common = useTranslations('common');
   const [input, setInput] = useState<PlannerEventInput>(
-    event ?? {
-      userId,
-      type: initialType,
-      title: '',
-      startDate: day,
-      endDate: day,
-      minutesPerDay: null,
-    },
+    event && event.type !== 'unavailable'
+      ? {
+          ...event,
+          type: event.type,
+          startDate: event.seriesStartDate,
+          endDate: event.seriesEndDate,
+        }
+      : {
+          teamId: teamId ?? null,
+          recurrence: 'none',
+          userId,
+          type: initialType,
+          title: '',
+          startDate: day,
+          endDate: day,
+          minutesPerDay: null,
+        },
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { save, remove } = usePlannerEventActions(workspaceId, event?.id);
   const busy = save.isPending || remove.isPending;
-  const peopleOptions = [...(people ?? [])];
+  const shareable = input.type === 'holiday' || input.type === 'booking';
+  const peopleOptions = [...(people ?? [{ userId, name: t('myself') }])];
   if (event?.userId && !peopleOptions.some((person) => person.userId === event.userId))
     peopleOptions.push({ userId: event.userId, name: event.userName ?? event.userId });
   const update = (patch: Partial<PlannerEventInput>) =>
@@ -54,7 +68,16 @@ export default function PlannerEventDialog({
     if (busy) return;
     const { userId, type, title, startDate, endDate, minutesPerDay } = input;
     save.mutate(
-      { userId, type, title, startDate, endDate, minutesPerDay },
+      {
+        userId,
+        type,
+        title,
+        startDate,
+        endDate,
+        minutesPerDay,
+        teamId: input.teamId,
+        recurrence: input.recurrence,
+      },
       {
         onSuccess: () => {
           toast.success(t('saved'));
@@ -78,7 +101,7 @@ export default function PlannerEventDialog({
           onClose();
         }}
       >
-        {t('confirmDelete')}
+        {t(event.recurrence === 'yearly' ? 'deleteSeries' : 'confirmDelete')}
       </ConfirmDialog>
     );
   }
@@ -100,7 +123,11 @@ export default function PlannerEventDialog({
               const type = e.target.value as PlannerEventInput['type'];
               update({
                 type,
-                userId: type === 'holiday' ? input.userId : (input.userId ?? userId),
+                userId:
+                  type === 'holiday' || type === 'booking'
+                    ? input.userId
+                    : (input.userId ?? userId),
+                recurrence: type === 'holiday' || type === 'booking' ? input.recurrence : 'none',
                 title: type === 'sick_leave' ? '' : input.title,
                 minutesPerDay: type === 'note' ? null : input.minutesPerDay,
               });
@@ -113,15 +140,22 @@ export default function PlannerEventDialog({
             ))}
           </select>
         </label>
-        {people && (
+        {(people || shareable) && (
           <label className="grid gap-1 text-sm">
             {t('person')}
             <select
               className="h-9 rounded-md border bg-background px-2"
               value={input.userId ?? ''}
-              onChange={(e) => update({ userId: e.target.value || null })}
+              onChange={(e) =>
+                update({
+                  userId: e.target.value || null,
+                  teamId: e.target.value
+                    ? (teamId ?? null)
+                    : (input.teamId ?? teamId ?? teams[0]?.id ?? null),
+                })
+              }
             >
-              {input.type === 'holiday' && <option value="">{t('everyone')}</option>}
+              {shareable && <option value="">{t('everyone')}</option>}
               {peopleOptions.map((person) => (
                 <option key={person.userId} value={person.userId}>
                   {person.name}
@@ -129,6 +163,39 @@ export default function PlannerEventDialog({
               ))}
             </select>
           </label>
+        )}
+        {input.userId === null && (
+          <label className="grid gap-1 text-sm">
+            {t('team')}
+            <select
+              className="h-9 rounded-md border bg-background px-2"
+              required={event?.teamId !== null || input.type !== 'holiday'}
+              value={input.teamId ?? ''}
+              onChange={(e) => update({ teamId: Number(e.target.value) || null })}
+            >
+              {event?.teamId === null && input.type === 'holiday' && (
+                <option value="">{t('workspace')}</option>
+              )}
+              {teams.map((team) => (
+                <option key={team.id} value={team.id}>
+                  {team.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {shareable && (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={input.recurrence === 'yearly'}
+              onChange={(e) => update({ recurrence: e.target.checked ? 'yearly' : 'none' })}
+            />
+            {t('yearly')}
+          </label>
+        )}
+        {event?.recurrence === 'yearly' && (
+          <p className="text-sm text-muted-foreground">{t('editSeries')}</p>
         )}
         {input.type !== 'sick_leave' && (
           <label className="grid gap-1 text-sm">

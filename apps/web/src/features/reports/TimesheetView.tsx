@@ -4,12 +4,12 @@ import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useQueryClient } from '@tanstack/react-query';
 import { Filter, RefreshCw } from 'lucide-react';
-import { usePaging } from '@/hooks/usePaging';
-import ListPager from '@/components/common/ListPager';
 import { Button } from '@/components/ui/button';
 import { useSyncSubscribe } from '@/context/syncContext';
 import { revScope } from '@/utils/revScopes';
 import type { EntrySort, ReportFilters } from '@/lib/api/endpoints/reports';
+import { useTeamsQuery } from '@/services/teams.service';
+import TimesheetTemplates from './components/TimesheetTemplates';
 import { useWorklogOptions, useWorklogReport } from './services/reports.service';
 import { validReportRange } from './utils/reportDates';
 import { reportPreset, type ReportBucket } from './utils/worklogReport';
@@ -31,10 +31,14 @@ export default function TimesheetView({
   const reports = useTranslations('reports');
   const qc = useQueryClient();
   const subscribe = useSyncSubscribe();
-  const paging = usePaging(25);
-  const [filters, setFilters] = useState<ReportFilters>(() =>
-    reportPreset('thisMonth', new Date()),
-  );
+  const [preset, setPreset] = useState<string | undefined>('thisWeek');
+  const [chosen, setFilters] = useState<ReportFilters>();
+  const teamsQuery = useTeamsQuery();
+  const teams = teamsQuery.data?.filter((team) => team.workspaceId === workspace.id);
+  const filters = chosen ?? {
+    ...reportPreset('thisWeek', new Date()),
+    teamIds: teams?.length ? String(teams[0].id) : undefined,
+  };
   const [mode, setMode] = useState<'timeline' | 'detailed'>('timeline');
   const [sidebar, setSidebar] = useState(true);
   const [bucket, setBucket] = useState<ReportBucket>('day');
@@ -47,19 +51,19 @@ export default function TimesheetView({
   const grouping = mode === 'timeline' ? timelineGrouping : detailedGrouping;
   const effective = { ...filters, userIds: canViewAll ? filters.userIds : undefined };
   const { from, to } = effective;
-  const valid = validReportRange(from, to);
+  const valid = validReportRange(from, to) && teamsQuery.isSuccess;
   const { entries, timeline } = useWorklogReport(
     workspace.id,
     canViewAll,
     mode,
     {
       ...effective,
-      ...paging.params,
+      all: 'true',
       grouping: detailedGrouping,
       sort: sort.key,
       direction: sort.direction,
     },
-    { ...effective, ...paging.params, grouping: timelineGrouping, bucket },
+    { ...effective, all: 'true', grouping: timelineGrouping, bucket },
     valid,
   );
   const options = useWorklogOptions(workspace.id, canViewAll, { from, to }, valid);
@@ -75,13 +79,9 @@ export default function TimesheetView({
     );
     return () => cleanups.forEach((cleanup) => cleanup());
   }, [scopes, subscribe, workspace.id]);
-  function changeFilters(next: ReportFilters) {
-    setFilters(next);
-    paging.reset();
-  }
-  function refresh() {
+  const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['reports', workspace.id, 'worklogs'] });
-  }
+  };
   return (
     <section className="space-y-3">
       <header className="flex flex-wrap items-center gap-2">
@@ -92,18 +92,18 @@ export default function TimesheetView({
               size="sm"
               variant={mode === value ? 'secondary' : 'ghost'}
               aria-pressed={mode === value}
-              onClick={() => {
-                setMode(value);
-                paging.reset();
-              }}
+              onClick={() => setMode(value)}
             >
               {t(value)}
             </Button>
           ))}
         </div>
         <TimesheetRange
-          range={{ from, to }}
-          onChange={(range) => changeFilters({ ...filters, ...range })}
+          range={{ from, to, preset }}
+          onChange={({ from, to, preset }) => {
+            setPreset(preset);
+            setFilters({ ...filters, from, to });
+          }}
         />
         <Button variant="outline" aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}>
           <Filter className="size-4" />
@@ -114,10 +114,7 @@ export default function TimesheetView({
             aria-label={t('interval')}
             className="h-9 rounded-md border bg-background px-2 text-sm"
             value={bucket}
-            onChange={(event) => {
-              setBucket(event.target.value as ReportBucket);
-              paging.reset();
-            }}
+            onChange={(event) => setBucket(event.target.value as ReportBucket)}
           >
             {(['day', 'week', 'month'] as const).map((unit) => (
               <option key={unit} value={unit}>
@@ -143,25 +140,56 @@ export default function TimesheetView({
           />
         </div>
       </header>
+      <TimesheetTemplates
+        workspaceId={workspace.id}
+        settings={{
+          filters: effective,
+          preset,
+          mode,
+          bucket,
+          timelineGrouping,
+          detailedGrouping,
+          sort,
+        }}
+        onApply={(value) => {
+          setPreset(value.preset);
+          setFilters({
+            ...value.filters,
+            ...(value.preset ? reportPreset(value.preset, new Date()) : {}),
+          });
+          setMode(value.mode);
+          setBucket(value.bucket);
+          setSort(value.sort);
+          setTimelineGrouping(value.timelineGrouping);
+          setDetailedGrouping(value.detailedGrouping);
+        }}
+      />
       <div className={`grid min-w-0 gap-3 ${sidebar ? 'md:grid-cols-[15rem_minmax(0,1fr)]' : ''}`}>
         {sidebar && (
           <TimesheetSidebar
             key={mode}
-            options={options.data}
+            options={
+              options.data && {
+                ...options.data,
+                teams: teams?.map(({ id, name }) => ({ id: String(id), label: name })) ?? [],
+              }
+            }
             filters={effective}
             canViewAll={canViewAll}
             grouping={grouping}
             detailed={mode === 'detailed'}
-            onFilters={changeFilters}
-            onGrouping={(value) => {
-              if (mode === 'timeline') setTimelineGrouping(value);
-              else setDetailedGrouping(value);
-              paging.reset();
-            }}
+            onFilters={setFilters}
+            onGrouping={(value) =>
+              mode === 'timeline' ? setTimelineGrouping(value) : setDetailedGrouping(value)
+            }
           />
         )}
         <div className="min-w-0 space-y-2">
-          {!valid ? (
+          {teamsQuery.isPending ? (
+            <p>{reports('loading')}</p>
+          ) : teamsQuery.isError ? (
+            <p role="alert">{reports('error')}</p>
+          ) : !valid ? (
             <p role="alert">{reports('invalidRange')}</p>
           ) : active.isError ? (
             <p role="alert">
@@ -196,16 +224,14 @@ export default function TimesheetView({
                   grouping={grouping}
                   sort={sort.key}
                   direction={sort.direction}
-                  onSort={(key) => {
+                  onSort={(key) =>
                     setSort({
                       key,
                       direction: sort.key === key && sort.direction === 'asc' ? 'desc' : 'asc',
-                    });
-                    paging.reset();
-                  }}
+                    })
+                  }
                 />
               )}
-              <ListPager paging={paging} total={active.data.total} />
             </>
           )}
         </div>

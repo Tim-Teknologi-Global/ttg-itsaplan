@@ -1,7 +1,13 @@
 import { t } from 'elysia';
 import { authorQuery } from './model';
 
-export const plannerQuery = authorQuery;
+export const plannerQuery = t.Composite([
+  authorQuery,
+  t.Object({
+    teamId: t.Optional(t.Numeric()),
+    assigneeIds: t.Optional(t.String({ maxLength: 4000 })),
+  }),
+]);
 const plannerIssue = t.Object({
   id: t.Number(),
   projectId: t.Number(),
@@ -29,8 +35,16 @@ export const PlannerDiscoveryResponse = t.Object({
   page: t.Number(),
   pageSize: t.Number(),
 });
+export const PlannerPeopleResponse = t.Array(t.Object({ id: t.String(), name: t.String() }));
 export const PlannerResponse = t.Object({
   items: t.Array(plannerIssue),
+  busy: t.Array(
+    t.Object({
+      assigneeId: t.String(),
+      startDate: t.Nullable(t.String()),
+      dueDate: t.Nullable(t.String()),
+    }),
+  ),
   projectIds: t.Array(t.Number()),
   projects: t.Array(
     t.Object({

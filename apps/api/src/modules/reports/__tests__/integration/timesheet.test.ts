@@ -37,6 +37,59 @@ const authors = (api: Api, workspaceId: number, from: string, to: string) =>
 describe('workspace timesheet', () => {
   beforeEach(resetDb);
 
+  it('keeps named timesheet settings private even from workspace owners', async () => {
+    const { api, workspaceId } = await setup();
+    const member = await joinProject(api, 'MKT');
+    const mine = member.api.workspaces({ workspaceId }).reports.timesheet.templates;
+    const other = api.workspaces({ workspaceId }).reports.timesheet.templates;
+    const input = {
+      name: 'Week',
+      filters: {
+        filters: { from: date(-7), to: date(0) },
+        preset: 'thisWeek' as const,
+        mode: 'timeline' as const,
+        bucket: 'day' as const,
+        timelineGrouping: 'user',
+        detailedGrouping: '',
+        sort: { key: 'date' as const, direction: 'asc' as const },
+      },
+    };
+    const created = await mine.post(input);
+    expect(created.status).toBe(200);
+    const id = created.data!.id;
+    expect((await other.get()).data).toEqual([]);
+    expect((await other({ id }).put(input)).status).toBe(404);
+    expect((await other({ id }).delete()).status).toBe(404);
+    expect((await mine({ id }).put({ ...input, name: 'My week' })).data?.name).toBe('My week');
+    expect((await mine.get()).data?.[0]?.filters.preset).toBe('thisWeek');
+    expect((await mine({ id }).delete()).status).toBe(204);
+  });
+
+  it('filters worklogs by the current cycle of each issue', async () => {
+    const { api, workspaceId, project, columnId } = await setup();
+    const cycle = (
+      await project.cycles.post({ name: 'Sprint', startDate: date(-1), endDate: date(5) })
+    ).data!;
+    for (const cycleId of [cycle.id, undefined]) {
+      const task = (
+        await project.issues.post({ title: cycleId ? 'Sprint task' : 'Backlog', columnId, cycleId })
+      ).data!;
+      await log(api, task.id, cycleId ? 60 : 15, date(0));
+    }
+    const report = api.workspaces({ workspaceId }).reports.timesheet;
+    const range = { from: date(-1), to: date(0) };
+    const query = { ...range, cycleIds: String(cycle.id), all: 'true' as const };
+    expect((await report.options.get({ query: range })).data?.cycles).toMatchObject([
+      { id: String(cycle.id), label: 'MKT · Sprint' },
+    ]);
+    expect((await report.timeline.get({ query })).data?.totalMinutes).toBe(60);
+    expect((await report.entries.get({ query })).data?.totalMinutes).toBe(60);
+    expect(
+      (await report.entries.get({ query: { ...query, cycleIds: `${cycle.id},none` } })).data
+        ?.totalMinutes,
+    ).toBe(75);
+  });
+
   it('shares filters, full totals, and author access across report views and export', async () => {
     const { owner, api, project, columnId, workspaceId } = await setup();
     const member = await joinProject(api, 'MKT');
@@ -47,6 +100,12 @@ describe('workspace timesheet', () => {
     await log(member.api, issue.id, 30, to, 'Member note');
     const report = api.workspaces({ workspaceId }).reports.timesheet;
     const filters = { from, to, issueIds: String(issue.id) };
+    const all = { ...filters, pageSize: 1, all: 'true' as const, cycleIds: 'none' };
+    expect((await report.entries.get({ query: all })).data?.items).toHaveLength(2);
+    expect((await report.timeline.get({ query: all })).data?.items).toHaveLength(2);
+    expect(
+      (await report.timeline.get({ query: { ...all, cycleIds: '9999' } })).data?.items,
+    ).toHaveLength(0);
     const entries = await report.entries.get({
       query: { ...filters, pageSize: 1, grouping: 'issue' },
     });

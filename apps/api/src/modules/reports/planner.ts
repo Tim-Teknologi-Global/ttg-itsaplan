@@ -1,11 +1,13 @@
 import { isAccountDeactivated } from '@repo/auth';
 import { db, issue, issueType, project, projectColumn, projectMember, team, user } from '@repo/db';
-import { and, asc, count, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { listProjects } from '#modules/projects/service';
 import { boundProjectIds, isMcpRequest } from '#shared/mcp-request';
 import { projectRefSql } from '#modules/teams/ref';
 import { getIssues } from '#modules/issues/service';
 import { issuesWorkbook } from '#modules/issues/export';
+import { plannerRoster, plannerTeams } from './planner-access';
+import { HttpError } from '#shared/lib';
 import { validateRange } from './service';
 
 function plannerRows() {
@@ -39,11 +41,41 @@ function plannerRows() {
     .leftJoin(user, eq(user.id, issue.assigneeUserId));
 }
 
+async function plannerScope(
+  workspaceId: number,
+  userId: string,
+  headers: Headers,
+  query: { teamId?: number; assigneeIds?: string },
+) {
+  const restricted = isMcpRequest(headers) || !!boundProjectIds(headers);
+  const { teamId } = query;
+  const ids = query.assigneeIds?.split(',').filter(Boolean);
+  const across = teamId === undefined && !!ids?.length;
+  const expanded = !restricted && (teamId !== undefined || across);
+  const teams = expanded ? await plannerTeams(workspaceId, userId, teamId) : [];
+  const roster = expanded ? await plannerRoster(teams, across ? ids : undefined) : [];
+  if (
+    across &&
+    expanded &&
+    ids.some((id) => id !== '__unassigned' && !roster.some((person) => person.id === id))
+  )
+    throw new HttpError(403, 'Assignee team access required');
+  const projects = await listProjects(userId, {
+    workspaceId,
+    teamId,
+    withPermissions: true,
+    mcpOnly: isMcpRequest(headers),
+    ids: boundProjectIds(headers) ?? undefined,
+  });
+  return { projects, roster, expanded, teams };
+}
+
 export async function plannerDiscovery(
   workspaceId: number,
   userId: string,
   headers: Headers,
   query: {
+    teamId?: number;
     q?: string;
     projectIds?: string;
     assigneeIds?: string;
@@ -53,12 +85,7 @@ export async function plannerDiscovery(
   },
   selfUserId?: string,
 ) {
-  const projects = await listProjects(userId, {
-    workspaceId,
-    withPermissions: true,
-    mcpOnly: isMcpRequest(headers),
-    ids: boundProjectIds(headers) ?? undefined,
-  });
+  const { projects, expanded } = await plannerScope(workspaceId, userId, headers, query);
   const readableIds = projects.filter((p) => p.permissions?.work_items.read).map((p) => p.id);
   const selected = query.projectIds?.split(',');
   const projectIds = selected
@@ -71,7 +98,7 @@ export async function plannerDiscovery(
   const where = and(
     inArray(issue.projectId, projectIds.length ? projectIds : [-1]),
     isNull(issue.archivedAt),
-    selfUserId ? eq(issue.assigneeUserId, selfUserId) : undefined,
+    selfUserId && !expanded ? eq(issue.assigneeUserId, selfUserId) : undefined,
     assigneeIds?.length
       ? or(
           assigned.length ? inArray(issue.assigneeUserId, assigned) : undefined,
@@ -115,6 +142,7 @@ export async function plannerExport(
     to: string;
     projectId?: number;
     assignee?: string;
+    teamId?: number;
     q?: string;
     projectIds?: string;
     assigneeIds?: string;
@@ -139,11 +167,7 @@ export async function plannerExport(
     const byId = new Map((await getIssues(batch.map(({ id }) => id))).map((row) => [row.id, row]));
     for (const item of batch) {
       const row = byId.get(item.id);
-      if (
-        row &&
-        row.projectId === item.projectId &&
-        (!selfUserId || row.assigneeUserId === selfUserId)
-      )
+      if (row && row.projectId === item.projectId && row.assigneeUserId === item.assigneeId)
         rows.push(row);
     }
   }
@@ -154,17 +178,19 @@ export async function plannerIssues(
   workspaceId: number,
   userId: string,
   headers: Headers,
-  { from, to }: { from: string; to: string },
+  query: { from: string; to: string; teamId?: number; assigneeIds?: string },
   selfUserId?: string,
   includeAssignees = true,
 ) {
+  const { from, to } = query;
   validateRange(from, to);
-  const projects = await listProjects(userId, {
+  const { projects, roster, expanded, teams } = await plannerScope(
     workspaceId,
-    withPermissions: true,
-    mcpOnly: isMcpRequest(headers),
-    ids: boundProjectIds(headers) ?? undefined,
-  });
+    userId,
+    headers,
+    query,
+  );
+  const selected = query.assigneeIds?.split(',').filter(Boolean);
   const readable = projects.filter((p) => p.permissions?.work_items.read);
   const projectIds = readable.map((p) => p.id);
   const items = projectIds.length
@@ -173,7 +199,13 @@ export async function plannerIssues(
           and(
             inArray(issue.projectId, projectIds),
             isNull(issue.archivedAt),
-            selfUserId ? eq(issue.assigneeUserId, selfUserId) : undefined,
+            selfUserId && !expanded ? eq(issue.assigneeUserId, selfUserId) : undefined,
+            selected?.length
+              ? or(
+                  inArray(issue.assigneeUserId, selected),
+                  selected.includes('__unassigned') ? isNull(issue.assigneeUserId) : undefined,
+                )
+              : undefined,
             or(
               and(isNull(issue.startDate), isNull(issue.dueDate)),
               sql`${issue.dueDate} < ${issue.startDate}`,
@@ -196,6 +228,9 @@ export async function plannerIssues(
       assignableProjectIds: number[];
     }
   >();
+  if (includeAssignees)
+    for (const { id, name, image } of roster)
+      people.set(id, { id, name, image, projectIds: [], assignableProjectIds: [] });
   if (includeAssignees && projectIds.length) {
     const memberships = await db
       .select({
@@ -210,7 +245,11 @@ export async function plannerIssues(
       .where(
         and(
           inArray(projectMember.projectId, projectIds),
-          selfUserId ? eq(user.id, selfUserId) : undefined,
+          expanded
+            ? inArray(user.id, [...people.keys()])
+            : selfUserId
+              ? eq(user.id, selfUserId)
+              : undefined,
         ),
       );
     for (const member of memberships) {
@@ -239,8 +278,35 @@ export async function plannerIssues(
       people.set(person.id, person);
     }
   }
+  const busy =
+    includeAssignees && expanded && roster.length
+      ? await db
+          .selectDistinct({
+            assigneeId: sql<string>`${issue.assigneeUserId}`,
+            startDate: sql<string>`greatest(coalesce(${issue.startDate},${issue.dueDate}),${from}::date)::text`,
+            dueDate: sql<string>`least(coalesce(${issue.dueDate},${issue.startDate}),${to}::date)::text`,
+          })
+          .from(issue)
+          .innerJoin(project, eq(project.id, issue.projectId))
+          .where(
+            and(
+              inArray(project.teamId, teams),
+              notInArray(issue.projectId, projectIds),
+              isNull(project.archivedAt),
+              isNull(issue.archivedAt),
+              inArray(
+                issue.assigneeUserId,
+                roster.map((p) => p.id),
+              ),
+              sql`not coalesce(${issue.dueDate} < ${issue.startDate},false)`,
+              sql`coalesce(${issue.startDate},${issue.dueDate}) <= ${to}::date`,
+              sql`coalesce(${issue.dueDate},${issue.startDate}) >= ${from}::date`,
+            ),
+          )
+      : [];
   return {
     items,
+    busy,
     projectIds,
     projects: projects
       .filter(({ permissions }) => permissions?.work_items.read || permissions?.work_items.create)

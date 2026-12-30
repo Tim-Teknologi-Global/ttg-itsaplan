@@ -11,6 +11,8 @@ export const plannerEventTypes = [
 ] as const;
 
 export interface PlannerEventInput {
+  teamId: number | null;
+  recurrence: 'none' | 'yearly';
   userId: string | null;
   type: (typeof plannerEventTypes)[number];
   title: string;
@@ -19,7 +21,11 @@ export interface PlannerEventInput {
   minutesPerDay: number | null;
 }
 
-export interface PlannerEvent extends PlannerEventInput {
+export interface PlannerEvent extends Omit<PlannerEventInput, 'type'> {
+  type: PlannerEventInput['type'] | 'unavailable';
+  canEdit: boolean;
+  seriesStartDate: string;
+  seriesEndDate: string;
   id: number;
   userName: string | null;
 }
@@ -32,8 +38,15 @@ export interface PlannerEvents {
 const plannerEventsPath = (workspaceId: number) =>
   `/workspaces/${workspaceId}/reports/planner/events`;
 
-export const getPlannerEvents = (workspaceId: number, from: string, to: string) =>
-  request<PlannerEvents>(`${plannerEventsPath(workspaceId)}?${params({ from, to })}`);
+export const getPlannerPeople = (workspaceId: number) =>
+  request<{ id: string; name: string }[]>(`/workspaces/${workspaceId}/reports/planner/people`);
+
+export const getPlannerEvents = (
+  workspaceId: number,
+  from: string,
+  to: string,
+  query: { teamId?: number; userIds?: string } = {},
+) => request<PlannerEvents>(`${plannerEventsPath(workspaceId)}?${params({ from, to, ...query })}`);
 
 export const savePlannerEvent = (workspaceId: number, input: PlannerEventInput, id?: number) =>
   request<{ id: number }>(
@@ -106,6 +119,7 @@ export type ReportFilters = Pick<TimesheetQuery, 'from' | 'to' | 'userId'> & {
   initiativeIds?: string;
   issueIds?: string;
   weekdaysOnly?: 'true';
+  cycleIds?: string;
 };
 export type ReportOption = {
   id: string;
@@ -116,7 +130,35 @@ export type ReportOption = {
 export type ReportOptions = Record<
   'users' | 'teams' | 'projects' | 'initiatives' | 'issues',
   ReportOption[]
->;
+> & { cycles: { id: string; label: string; teamId: number; projectId: number }[] };
+export type TimesheetSettings = {
+  filters: ReportFilters;
+  preset?: string;
+  mode: 'timeline' | 'detailed';
+  bucket: 'day' | 'week' | 'month';
+  timelineGrouping: string;
+  detailedGrouping: string;
+  sort: { key: EntrySort; direction: 'asc' | 'desc' };
+};
+export type TimesheetTemplate = { id: number; name: string; filters: TimesheetSettings };
+export const getTimesheetTemplates = (workspaceId: number) =>
+  request<TimesheetTemplate[]>(`/workspaces/${workspaceId}/reports/timesheet/templates`);
+export const saveTimesheetTemplate = (
+  workspaceId: number,
+  body: Pick<TimesheetTemplate, 'name' | 'filters'>,
+  id?: number,
+) =>
+  request<TimesheetTemplate>(
+    `/workspaces/${workspaceId}/reports/timesheet/templates${id === undefined ? '' : `/${id}`}`,
+    {
+      method: id === undefined ? 'POST' : 'PUT',
+      body: JSON.stringify(body),
+    },
+  );
+export const deleteTimesheetTemplate = (workspaceId: number, id: number) =>
+  request<void>(`/workspaces/${workspaceId}/reports/timesheet/templates/${id}`, {
+    method: 'DELETE',
+  });
 export type ReportGroup = {
   groups: ReportOption[];
   totalMinutes: number;
@@ -141,7 +183,12 @@ export type ReportEntry = {
   minutes: number;
   note: string | null;
 };
-export type ReportWindow = ReportFilters & { page?: number; pageSize?: number; grouping?: string };
+export type ReportWindow = ReportFilters & {
+  all?: 'true';
+  page?: number;
+  pageSize?: number;
+  grouping?: string;
+};
 export type EntrySort = 'date' | 'hours' | 'user' | 'project' | 'issue';
 export type EntryQuery = ReportWindow & { sort?: EntrySort; direction?: 'asc' | 'desc' };
 export type TimelineQuery = ReportWindow & { bucket?: 'day' | 'week' | 'month' };
@@ -196,6 +243,7 @@ export type PlannerProject = {
 };
 
 export type PlannerDiscoveryQuery = {
+  teamId?: number;
   q?: string;
   projectIds?: string;
   assigneeIds?: string;
@@ -214,9 +262,15 @@ export const getPlannerDiscovery = (workspaceId: number, query: PlannerDiscovery
     `/workspaces/${workspaceId}/reports/planner/discovery?${params(query)}`,
   );
 
-export const getPlanner = (workspaceId: number, from: string, to: string) =>
+export const getPlanner = (
+  workspaceId: number,
+  from: string,
+  to: string,
+  query: { teamId?: number; assigneeIds?: string } = {},
+) =>
   request<{
     items: PlannerIssue[];
+    busy: { assigneeId: string; startDate: string; dueDate: string }[];
     projectIds: number[];
     projects: PlannerProject[];
     assignees: {
@@ -226,13 +280,14 @@ export const getPlanner = (workspaceId: number, from: string, to: string) =>
       projectIds: number[];
       assignableProjectIds: number[];
     }[];
-  }>(`/workspaces/${workspaceId}/reports/planner?${params({ from, to })}`);
+  }>(`/workspaces/${workspaceId}/reports/planner?${params({ from, to, ...query })}`);
 
 export async function downloadPlanner(
   workspaceId: number,
   query: {
     from: string;
     to: string;
+    teamId?: number;
     projectId?: string;
     projectIds?: string;
     assignee?: string;

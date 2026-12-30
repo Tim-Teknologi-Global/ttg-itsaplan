@@ -1,8 +1,8 @@
-import { db, initiative, issue, issueWorklog, project, team, user } from '@repo/db';
+import { db, initiative, issue, issueWorklog, project, team, user, cycle } from '@repo/db';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { SelectedFields } from 'drizzle-orm/pg-core';
 import { HttpError } from '#shared/lib';
-import { paginate } from '#shared/pagination';
+import { DEFAULT_PAGE_SIZE } from '#shared/pagination';
 import { projectRefSql } from '#modules/teams/ref';
 import { scopedProjects, validateRange } from './service';
 
@@ -15,6 +15,7 @@ export type WorklogFilters = {
   projectIds?: string;
   initiativeIds?: string;
   issueIds?: string;
+  cycleIds?: string;
   weekdaysOnly?: 'true';
 };
 const dimensions = {
@@ -51,6 +52,8 @@ async function scope(
   const issues = numbers(filters.issueIds);
   const initiativeValues = strings(filters.initiativeIds);
   const initiatives = numbers(initiativeValues.filter((id) => id !== 'none').join(','));
+  const cycleValues = strings(filters.cycleIds);
+  const cycles = numbers(cycleValues.filter((id) => id !== 'none').join(','));
   const users = self ? [self] : filters.userId ? [filters.userId] : strings(filters.userIds);
   const where = and(
     projectIds.length ? inArray(issue.projectId, projectIds) : sql`false`,
@@ -59,6 +62,10 @@ async function scope(
     projects.length ? inArray(project.id, projects) : undefined,
     teams.length ? inArray(team.id, teams) : undefined,
     issues.length ? inArray(issue.id, issues) : undefined,
+    or(
+      cycles.length ? inArray(issue.cycleId, cycles) : undefined,
+      cycleValues.includes('none') ? isNull(issue.cycleId) : undefined,
+    ),
     users.length ? inArray(issueWorklog.userId, users) : undefined,
     or(
       initiatives.length ? inArray(issue.initiativeId, initiatives) : undefined,
@@ -142,6 +149,7 @@ export async function reportEntries(
   query: WorklogFilters & {
     page?: number;
     pageSize?: number;
+    all?: 'true';
     sort?: keyof typeof sorts;
     direction?: 'asc' | 'desc';
     grouping?: string;
@@ -156,21 +164,27 @@ export async function reportEntries(
     dimensions.length ? aggregate(where, dimensions) : [],
   ]);
   const [total] = totals;
-  const page = await paginate(query, async ({ limit, offset }) => ({
-    items: (
-      await worklogs(entry)
-        .where(where)
-        .orderBy(
-          ...dimensions.flatMap(([id, label]) => [asc(label), asc(id)]),
-          order(sorts[query.sort ?? 'date']),
-          asc(issueWorklog.id),
-        )
-        .limit(limit)
-        .offset(offset)
-    ).map(({ reportMarker: _marker, ...row }) => row),
+  const page = query.all ? 1 : (query.page ?? 1);
+  const pageSize = query.all ? (total?.total ?? 0) : (query.pageSize ?? DEFAULT_PAGE_SIZE);
+  const rows = worklogs(entry)
+    .where(where)
+    .orderBy(
+      ...dimensions.flatMap(([id, label]) => [asc(label), asc(id)]),
+      order(sorts[query.sort ?? 'date']),
+      asc(issueWorklog.id),
+    );
+  const items = (await (query.all ? rows : rows.limit(pageSize).offset((page - 1) * pageSize))).map(
+    ({ reportMarker: _marker, ...row }) => row,
+  );
+  return {
+    items,
+    page,
+    pageSize,
     total: total?.total ?? 0,
-  }));
-  return { ...page, groups, totalMinutes: total?.totalMinutes ?? 0, projectIds };
+    groups,
+    totalMinutes: total?.totalMinutes ?? 0,
+    projectIds,
+  };
 }
 
 type Group = { id: string; label: string; projectRef?: string; sequenceNumber?: number };
@@ -190,14 +204,25 @@ export async function reportOptions(
       .orderBy(asc(name), asc(id));
     return rows.map(({ value }) => value);
   }
-  const [users, teams, projects, initiatives, issues] = await Promise.all([
+  const [users, teams, projects, initiatives, issues, cycles] = await Promise.all([
     self ? [] : options(dimensions.user),
     options(dimensions.team),
     options(dimensions.project),
     options(dimensions.initiative),
     options(dimensions.issue),
+    worklogs({
+      id: sql<string>`${cycle.id}::text`,
+      label: sql<string>`coalesce(case when ${cycle.teamId} is null then ${project.key} end, ${team.name}) || ' · ' || ${cycle.name}`,
+      teamId: team.id,
+      projectId: project.id,
+    })
+      .innerJoin(cycle, eq(cycle.id, issue.cycleId))
+      .where(where)
+      .groupBy(cycle.id, project.id, team.id)
+      .orderBy(asc(project.key), asc(cycle.name), asc(cycle.id))
+      .then((rows) => rows.map(({ reportMarker: _marker, ...row }) => row)),
   ]);
-  return { users, teams, projects, initiatives, issues };
+  return { users, teams, projects, initiatives, issues, cycles };
 }
 
 type Groups = ReturnType<typeof groupsFor>;
@@ -237,6 +262,7 @@ export async function reportTimeline(
     page?: number;
     pageSize?: number;
     grouping?: string;
+    all?: 'true';
     bucket?: 'day' | 'week' | 'month';
   },
   self?: string,
@@ -260,7 +286,7 @@ export async function reportTimeline(
       .groupBy(...columns, bucket);
     return data;
   };
-  const pageNo = query.page ?? 1;
+  const pageNo = query.all ? 1 : (query.page ?? 1);
   const size = forExport ? 1_048_576 : (query.pageSize ?? 25);
   const paths = worklogs({ path: groupPath(groups).as('path') }).where(where);
   const selected = db.$with('report_page').as(
@@ -281,13 +307,15 @@ export async function reportTimeline(
       )
     : worklogs({ total: sql<number>`least(count(*), 1)`.mapWith(Number) }).where(where);
   const [leaves, totals, counts] = await Promise.all([
-    db
-      .with(daily, selected)
-      .select({ groups: daily.groups, day: daily.day, minutes: daily.minutes })
-      .from(daily)
-      .innerJoin(selected, eq(daily.groups, selected.path)),
+    query.all
+      ? byDay(groups)
+      : db
+          .with(daily, selected)
+          .select({ groups: daily.groups, day: daily.day, minutes: daily.minutes })
+          .from(daily)
+          .innerJoin(selected, eq(daily.groups, selected.path)),
     byDay([]),
-    groupCount,
+    query.all ? [] : groupCount,
   ]);
   const items = fold(leaves).sort((a, b) => {
     for (const [index, group] of a.groups.entries()) {
@@ -311,9 +339,9 @@ export async function reportTimeline(
   const total = fold(totals)[0];
   return {
     items,
-    total: counts[0]?.total ?? 0,
+    total: counts[0]?.total ?? items.length,
     page: pageNo,
-    pageSize: size,
+    pageSize: query.all ? items.length : size,
     projectIds,
     groups: subtotals,
     totalMinutes: total?.totalMinutes ?? 0,

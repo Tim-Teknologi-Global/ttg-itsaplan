@@ -10,6 +10,7 @@ export const timesheetQuery = t.Object({
 });
 export const authorQuery = t.Object({ from: t.String(), to: t.String() });
 export const plannerDiscoveryQuery = t.Object({
+  teamId: t.Optional(t.Numeric()),
   q: t.Optional(t.String({ maxLength: 200 })),
   projectIds: t.Optional(t.String({ maxLength: 4000 })),
   assigneeIds: t.Optional(t.String({ maxLength: 4000 })),
@@ -17,6 +18,7 @@ export const plannerDiscoveryQuery = t.Object({
   ...pageQueryFields,
 });
 export const plannerExportQuery = t.Object({
+  teamId: t.Optional(t.Numeric()),
   from: t.String(),
   to: t.String(),
   projectId: t.Optional(t.Numeric()),
@@ -34,19 +36,54 @@ const filterFields = {
   projectIds: t.Optional(t.String()),
   initiativeIds: t.Optional(t.String()),
   issueIds: t.Optional(t.String()),
+  cycleIds: t.Optional(t.String({ maxLength: 4000 })),
   weekdaysOnly: t.Optional(t.Literal('true')),
 };
-const grouping = t.Optional(t.String({ maxLength: 24 }));
+const grouping = t.Optional(t.String({ maxLength: 32 }));
 const bucket = t.Optional(t.Union([t.Literal('day'), t.Literal('week'), t.Literal('month')]));
 export const exportQuery = t.Object({ ...filterFields, grouping, bucket });
+export const TimesheetTemplateInput = t.Object({
+  name: t.String({ minLength: 1, maxLength: 100, pattern: '\\S' }),
+  filters: t.Object({
+    filters: t.Object(filterFields),
+    preset: t.Optional(
+      t.UnionEnum([
+        'today',
+        'yesterday',
+        'thisWeek',
+        'lastWeek',
+        'thisMonth',
+        'lastMonth',
+        'yearToDate',
+      ]),
+    ),
+    mode: t.UnionEnum(['timeline', 'detailed']),
+    bucket: t.UnionEnum(['day', 'week', 'month']),
+    timelineGrouping: t.String({ maxLength: 32 }),
+    detailedGrouping: t.String({ maxLength: 32 }),
+    sort: t.Object({
+      key: t.UnionEnum(['date', 'hours', 'user', 'project', 'issue']),
+      direction: t.UnionEnum(['asc', 'desc']),
+    }),
+  }),
+});
+export const TimesheetTemplate = t.Object({
+  id: t.Number(),
+  name: t.String(),
+  filters: t.Record(t.String(), t.Any()),
+});
+export const TimesheetTemplates = t.Array(TimesheetTemplate);
+export const timesheetTemplateParams = t.Object({ workspaceId: t.Numeric(), id: t.Numeric() });
 export const reportTimelineQuery = t.Object({
   ...filterFields,
+  all: t.Optional(t.Literal('true')),
   ...pageQueryFields,
   grouping,
   bucket,
 });
 export const reportEntriesQuery = t.Object({
   ...filterFields,
+  all: t.Optional(t.Literal('true')),
   ...pageQueryFields,
   grouping,
   sort: t.Optional(
@@ -114,6 +151,9 @@ export const ReportOptionsResponse = t.Object({
   projects: t.Array(reportOption),
   initiatives: t.Array(reportOption),
   issues: t.Array(reportOption),
+  cycles: t.Array(
+    t.Object({ id: t.String(), label: t.String(), teamId: t.Number(), projectId: t.Number() }),
+  ),
 });
 export const ReportEntriesResponse = t.Object({
   ...reportTotals,

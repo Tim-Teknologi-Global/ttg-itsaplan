@@ -7,9 +7,9 @@ import { reportDimensions, type ReportDimension } from '../utils/worklogReport';
 import TimesheetPicker from './TimesheetPicker';
 
 const fields = [
+  ['teams', 'teamIds', 'team'],
   ['projects', 'projectIds', 'project'],
   ['users', 'userIds', 'user'],
-  ['teams', 'teamIds', 'team'],
   ['initiatives', 'initiativeIds', 'initiative'],
   ['issues', 'issueIds', 'issue'],
 ] as const;
@@ -31,6 +31,13 @@ export default function TimesheetSidebar({
   onGrouping: (grouping: string) => void;
 }) {
   const t = useTranslations('reports.revision');
+  const cycles =
+    options?.cycles.filter(
+      (cycle) =>
+        (!filters.teamIds || filters.teamIds.split(',').includes(String(cycle.teamId))) &&
+        (!filters.projectIds || filters.projectIds.split(',').includes(String(cycle.projectId))),
+    ) ?? [];
+  const cycleOptions = [...new Map(cycles.map((cycle) => [cycle.id, cycle])).values()];
   const parts = grouping.split(',').filter(Boolean) as ReportDimension[];
   const set = (index: number, dimension: string) => {
     const next = [...parts];
@@ -61,9 +68,35 @@ export default function TimesheetSidebar({
                 option.id === 'none' ? { ...option, label: t('noInitiative') } : option,
               )}
               value={filters[key] ?? ''}
-              onChange={(value) => onFilters({ ...filters, [key]: value || undefined })}
+              onChange={(value) =>
+                onFilters({
+                  ...filters,
+                  ...(key === 'teamIds' ? { projectIds: undefined, initiativeIds: undefined } : {}),
+                  ...(key === 'teamIds' || key === 'projectIds'
+                    ? { cycleIds: undefined, issueIds: undefined }
+                    : {}),
+                  [key]: value || undefined,
+                })
+              }
             />
           ))}
+        <TimesheetPicker
+          label={t('cycle')}
+          options={[{ id: 'none', label: t('noCycle') }, ...cycleOptions]}
+          value={filters.cycleIds ?? ''}
+          onChange={(value) => onFilters({ ...filters, cycleIds: value || undefined })}
+        />
+        {options &&
+          (fields.some(([type, key]) =>
+            filters[key]
+              ?.split(',')
+              .some((id) => !options[type].some((option) => option.id === id)),
+          ) ||
+            filters.cycleIds
+              ?.split(',')
+              .some((id) => id !== 'none' && !cycles.some((c) => c.id === id))) && (
+            <p className="text-xs text-muted-foreground">{t('missingOptions')}</p>
+          )}
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"

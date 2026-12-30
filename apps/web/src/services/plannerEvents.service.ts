@@ -13,10 +13,11 @@ export function usePlannerEvents(
   from: string,
   to: string,
   enabled: boolean,
+  filters: { teamId?: number; userIds?: string } = {},
 ) {
   return useQuery({
-    queryKey: ['reports', workspaceId, 'planner', 'events', userId, canViewAll, from, to],
-    queryFn: () => getPlannerEvents(workspaceId, from, to),
+    queryKey: ['reports', workspaceId, 'planner', 'events', userId, canViewAll, from, to, filters],
+    queryFn: () => getPlannerEvents(workspaceId, from, to, filters),
     enabled: enabled && !!userId,
   });
 }

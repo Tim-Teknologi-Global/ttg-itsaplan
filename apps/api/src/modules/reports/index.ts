@@ -21,16 +21,32 @@ import {
   reportTimelineQuery,
   plannerExportQuery,
   plannerDiscoveryQuery,
+  TimesheetTemplate,
+  TimesheetTemplates,
+  TimesheetTemplateInput,
+  timesheetTemplateParams,
 } from './model';
 import { reportEntries, reportOptions, reportTimeline } from './worklog-report';
 import { listAuthors, listTimesheet } from './service';
 import { exportTimesheet } from './export';
-import { plannerQuery, PlannerDiscoveryResponse, PlannerResponse } from './planner-model';
+import {
+  deleteTimesheetTemplate,
+  listTimesheetTemplates,
+  saveTimesheetTemplate,
+} from './timesheet-templates';
+import {
+  plannerQuery,
+  PlannerDiscoveryResponse,
+  PlannerPeopleResponse,
+  PlannerResponse,
+} from './planner-model';
 import { plannerDiscovery, plannerIssues, plannerExport } from './planner';
+import { plannerPeople } from './planner-access';
 import {
   PlannerEventInput,
   PlannerEventsResponse,
   plannerEventParams,
+  plannerEventsQuery,
 } from './planner-events-model';
 import { listPlannerEvents, savePlannerEvent, deletePlannerEvent } from './planner-events';
 
@@ -39,10 +55,10 @@ const savedEvent = t.Object({ id: t.Number() });
 export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Reports'] } })
   .use(authContext)
   .macro({
-    plannerEventAccess: {
+    workspaceReportAccess: {
       beforeHandle({ request }) {
         if (isMcpRequest(request.headers) || boundProjectIds(request.headers))
-          throw new HttpError(403, 'Planner events require workspace access');
+          throw new HttpError(403, 'This report requires workspace access');
       },
     },
     reportAccess: {
@@ -71,24 +87,47 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
     },
   )
   .get(
+    '/workspaces/:workspaceId/reports/planner/people',
+    ({ params, user }) => plannerPeople(params.workspaceId, requireUser(user).id),
+    {
+      params: reportParams,
+      reportAccess: true,
+      workspaceReportAccess: true,
+      response: { 200: PlannerPeopleResponse, ...commonErrors },
+      detail: { summary: 'List workspace Planner people' },
+    },
+  )
+  .get(
     '/workspaces/:workspaceId/reports/planner/events',
-    ({ params, query, selfUserId, set }) => {
+    ({ params, query, selfUserId, user, set }) => {
       set.headers['cache-control'] = 'private, no-store';
-      return listPlannerEvents(params.workspaceId, query.from, query.to, selfUserId);
+      return listPlannerEvents(
+        params.workspaceId,
+        query.from,
+        query.to,
+        requireUser(user).id,
+        selfUserId === undefined,
+        query,
+      );
     },
     {
       params: reportParams,
-      query: plannerQuery,
+      query: plannerEventsQuery,
       reportAccess: true,
-      plannerEventAccess: true,
+      workspaceReportAccess: true,
       response: { 200: PlannerEventsResponse, ...commonErrors },
       detail: { summary: 'List workspace Planner events' },
     },
   )
   .post(
     '/workspaces/:workspaceId/reports/planner/events',
-    async ({ params, body, selfUserId, set }) => {
-      const event = await savePlannerEvent(params.workspaceId, body, selfUserId);
+    async ({ params, body, selfUserId, user, set }) => {
+      const event = await savePlannerEvent(
+        params.workspaceId,
+        body,
+        requireUser(user).id,
+        selfUserId === undefined,
+      );
       set.status = 201;
       return event;
     },
@@ -96,34 +135,45 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
       params: reportParams,
       body: PlannerEventInput,
       reportAccess: true,
-      plannerEventAccess: true,
+      workspaceReportAccess: true,
       response: { 201: savedEvent, ...commonErrors },
       detail: { summary: 'Create a Planner event' },
     },
   )
   .put(
     '/workspaces/:workspaceId/reports/planner/events/:eventId',
-    ({ params, body, selfUserId }) =>
-      savePlannerEvent(params.workspaceId, body, selfUserId, params.eventId),
+    ({ params, body, selfUserId, user }) =>
+      savePlannerEvent(
+        params.workspaceId,
+        body,
+        requireUser(user).id,
+        selfUserId === undefined,
+        params.eventId,
+      ),
     {
       params: plannerEventParams,
       body: PlannerEventInput,
       reportAccess: true,
-      plannerEventAccess: true,
+      workspaceReportAccess: true,
       response: { 200: savedEvent, ...commonErrors },
       detail: { summary: 'Update a Planner event' },
     },
   )
   .delete(
     '/workspaces/:workspaceId/reports/planner/events/:eventId',
-    async ({ params, selfUserId }) => {
-      await deletePlannerEvent(params.workspaceId, params.eventId, selfUserId);
+    async ({ params, selfUserId, user }) => {
+      await deletePlannerEvent(
+        params.workspaceId,
+        params.eventId,
+        requireUser(user).id,
+        selfUserId === undefined,
+      );
       return noContent();
     },
     {
       params: plannerEventParams,
       reportAccess: true,
-      plannerEventAccess: true,
+      workspaceReportAccess: true,
       response: { 204: t.Void(), ...commonErrors },
       detail: { summary: 'Delete a Planner event' },
     },
@@ -169,6 +219,57 @@ export const reportRoutes = new Elysia({ name: 'reports', detail: { tags: ['Repo
       reportAccess: true,
       response: { 200: t.Any(), ...commonErrors },
       detail: { summary: 'Export workspace Planner as Excel' },
+    },
+  )
+  .get(
+    '/workspaces/:workspaceId/reports/timesheet/templates',
+    ({ params, user }) => listTimesheetTemplates(params.workspaceId, requireUser(user).id),
+    {
+      params: reportParams,
+      reportAccess: true,
+      workspaceReportAccess: true,
+      response: { 200: TimesheetTemplates, ...commonErrors },
+      detail: { summary: 'List private timesheet filter templates' },
+    },
+  )
+  .post(
+    '/workspaces/:workspaceId/reports/timesheet/templates',
+    ({ params, body, user }) =>
+      saveTimesheetTemplate(params.workspaceId, requireUser(user).id, body),
+    {
+      params: reportParams,
+      body: TimesheetTemplateInput,
+      reportAccess: true,
+      workspaceReportAccess: true,
+      response: { 200: TimesheetTemplate, ...commonErrors },
+      detail: { summary: 'Create a private timesheet filter template' },
+    },
+  )
+  .put(
+    '/workspaces/:workspaceId/reports/timesheet/templates/:id',
+    ({ params, body, user }) =>
+      saveTimesheetTemplate(params.workspaceId, requireUser(user).id, body, params.id),
+    {
+      params: timesheetTemplateParams,
+      body: TimesheetTemplateInput,
+      reportAccess: true,
+      workspaceReportAccess: true,
+      response: { 200: TimesheetTemplate, ...commonErrors },
+      detail: { summary: 'Update a private timesheet filter template' },
+    },
+  )
+  .delete(
+    '/workspaces/:workspaceId/reports/timesheet/templates/:id',
+    async ({ params, user }) => {
+      await deleteTimesheetTemplate(params.workspaceId, requireUser(user).id, params.id);
+      return noContent();
+    },
+    {
+      params: timesheetTemplateParams,
+      reportAccess: true,
+      workspaceReportAccess: true,
+      response: { 204: t.Void(), ...commonErrors },
+      detail: { summary: 'Delete a private timesheet filter template' },
     },
   )
   .get(

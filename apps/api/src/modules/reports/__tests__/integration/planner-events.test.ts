@@ -97,6 +97,70 @@ describe('Planner events', () => {
     ).toBe(404);
   });
 
+  it('shares recurring team bookings and masks peer leave in either filter', async () => {
+    const { api, owner, memberEvents, managerEvents, input } = await setup();
+    const teamId = (await api.projects({ projectKey: 'PLN' }).get()).data!.project.teamId;
+    const booking = {
+      ...input,
+      userId: null,
+      teamId,
+      type: 'booking' as const,
+      recurrence: 'yearly' as const,
+      startDate: '2026-12-31',
+      endDate: '2027-01-02',
+    };
+    const saved = await memberEvents.post(booking);
+    expect(saved.status).toBe(201);
+    const range = { from: '2029-01-01', to: '2029-01-01', teamId };
+    expect((await memberEvents.get({ query: range })).data?.events).toMatchObject([
+      { startDate: new Date('2028-12-31'), endDate: new Date('2029-01-02'), canEdit: true },
+    ]);
+    expect(
+      (await managerEvents.post({ ...input, teamId, userId: owner.userId, title: 'Private' }))
+        .status,
+    ).toBe(201);
+    for (const filter of [{ teamId }, { userIds: owner.userId }]) {
+      const result = await memberEvents.get({ query: { ...query, ...filter } });
+      expect(result.data?.events).toMatchObject([
+        {
+          type: 'unavailable',
+          title: '',
+          minutesPerDay: null,
+          canEdit: false,
+          userId: owner.userId,
+        },
+      ]);
+    }
+    expect((await memberEvents({ eventId: saved.data!.id }).delete()).status).toBe(204);
+  });
+
+  it('skips February 29 in non-leap years and protects shared events from other members', async () => {
+    const { api, workspace, memberEvents, input } = await setup();
+    const peer = await joinProject(api, 'PLN');
+    const teamId = (await api.projects({ projectKey: 'PLN' }).get()).data!.project.teamId;
+    const holiday = {
+      ...input,
+      type: 'holiday' as const,
+      userId: null,
+      teamId,
+      recurrence: 'yearly' as const,
+      startDate: '2024-02-29',
+      endDate: '2024-02-29',
+    };
+    const event = await memberEvents.post(holiday);
+    expect(event.status).toBe(201);
+    const events = peer.api.workspaces(workspace).reports.planner.events;
+    const other = events({ eventId: event.data!.id });
+    expect((await other.put(holiday)).status).toBe(404);
+    expect((await other.delete()).status).toBe(404);
+    for (const year of [2023, 2025, 2028, 2100]) {
+      const result = await events.get({
+        query: { teamId, from: `${year}-02-28`, to: `${year}-03-01` },
+      });
+      expect(result.data?.events).toHaveLength(year === 2028 ? 1 : 0);
+    }
+  });
+
   it('keeps workspace events out of project-scoped tool calls', async () => {
     const { owner, workspace } = await setup();
     const url = `http://localhost/workspaces/${workspace.workspaceId}/reports/planner/events?${new URLSearchParams(query)}`;

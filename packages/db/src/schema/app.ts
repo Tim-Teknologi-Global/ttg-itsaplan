@@ -34,6 +34,22 @@ export const appSetting = pgTable('app_setting', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const timesheetFilterTemplate = pgTable(
+  'timesheet_filter_template',
+  {
+    id: serial('id').primaryKey(),
+    workspaceId: integer('workspace_id')
+      .notNull()
+      .references(() => workspace.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    filters: jsonb('filters').$type<Record<string, unknown>>().notNull(),
+  },
+  (t) => [index('timesheet_filter_template_owner_idx').on(t.workspaceId, t.userId)],
+);
+
 export const plannerEventTypes = [
   'booking',
   'placeholder',
@@ -52,6 +68,11 @@ export const plannerEvent = pgTable(
       .notNull()
       .references(() => workspace.id, { onDelete: 'cascade' }),
     userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    teamId: integer('team_id').references(() => team.id, { onDelete: 'cascade' }),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    recurrence: text('recurrence', { enum: ['none', 'yearly'] })
+      .notNull()
+      .default('none'),
     type: text('type', { enum: plannerEventTypes }).notNull(),
     title: text('title').notNull().default(''),
     startDate: date('start_date').notNull(),
@@ -61,7 +82,10 @@ export const plannerEvent = pgTable(
   (e) => [
     index('planner_event_workspace_dates_idx').on(e.workspaceId, e.startDate, e.endDate),
     index('planner_event_user_idx').on(e.userId),
-    check('planner_event_assignee_check', sql`${e.userId} is not null or ${e.type} = 'holiday'`),
+    check(
+      'planner_event_assignee_check',
+      sql`${e.userId} is not null or ${e.type} = 'holiday' or (${e.type} = 'booking' and ${e.teamId} is not null)`,
+    ),
     check('planner_event_dates_check', sql`${e.startDate} <= ${e.endDate}`),
     check('planner_event_minutes_check', sql`${e.minutesPerDay} between 1 and 1440`),
   ],

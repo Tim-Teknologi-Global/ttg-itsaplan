@@ -1863,6 +1863,13 @@
       "when": 1798447260840,
       "tag": "0265_planner_events",
       "breakpoints": true
+    },
+    {
+      "idx": 266,
+      "version": "7",
+      "when": 1798618036647,
+      "tag": "0266_sudden_firelord",
+      "breakpoints": true
     }
   ]
 }

@@ -34,6 +34,7 @@ describe('workspace Planner', () => {
     const other = (
       await otherProject.issues.post({
         title: 'Other project',
+        assigneeUserId: owner.userId,
         columnId: otherColumn,
         dueDate: query.to,
       })
@@ -51,6 +52,30 @@ describe('workspace Planner', () => {
       assigneeId: member.userId,
       projectName: 'Planning',
     });
+    const teamId = (await api.projects({ projectKey: 'PLN' }).get()).data!.project.teamId;
+    const teamPlan = await api.workspaces({ workspaceId }).reports.planner.get({
+      query: { ...query, teamId },
+    });
+    expect(teamPlan.data?.busy).toEqual([]);
+    expect(teamPlan.data?.assignees.map(({ id }) => id)).toContain(member.userId);
+    const planner = member.api.workspaces({ workspaceId }).reports.planner;
+    const teamView = await planner.get({ query: { ...query, teamId } });
+    expect(teamView.data?.items.map((item) => item.id)).toEqual([scheduled.id, unassigned.id]);
+    expect(Object.keys(teamView.data!.busy[0]).sort()).toEqual([
+      'assigneeId',
+      'dueDate',
+      'startDate',
+    ]);
+    expect(teamView.data?.busy).toMatchObject([
+      { assigneeId: owner.userId, startDate: new Date(query.from), dueDate: new Date(query.to) },
+    ]);
+    expect(
+      teamView.data?.assignees.find((person) => person.id === member.userId)?.assignableProjectIds,
+    ).toHaveLength(1);
+    expect((await planner.get({ query: { ...query, teamId: 999999 } })).status).toBe(403);
+    const across = await planner.get({ query: { ...query, assigneeIds: owner.userId } });
+    expect(across.data?.busy).toEqual(teamView.data!.busy);
+    expect(across.data?.items).toEqual([]);
     const own = await member.api.workspaces({ workspaceId }).reports.planner.get({ query });
     expect(own.status).toBe(200);
     expect(own.data?.items.map((issue) => issue.id)).toEqual([scheduled.id]);

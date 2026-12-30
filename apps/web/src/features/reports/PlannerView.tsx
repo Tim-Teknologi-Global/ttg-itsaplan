@@ -13,6 +13,7 @@ import {
   downloadPlanner,
   getPlanner,
   getPlannerDiscovery,
+  getPlannerPeople,
   type PlannerIssue,
   type PlannerEvent,
   type PlannerEventInput,
@@ -27,6 +28,7 @@ import ResizeGrip from '@/components/common/ResizeGrip';
 import { inlineSign } from '@/utils/inlineSign';
 import { Button } from '@/components/ui/button';
 import { usePlannerEvents } from '@/services/plannerEvents.service';
+import { useTeamsQuery } from '@/services/teams.service';
 import { Input } from '@/components/ui/input';
 import { localDateKey, validReportRange } from './utils/reportDates';
 import {
@@ -80,12 +82,31 @@ export default function PlannerView({
       : presetRange(base, preset);
   const count = validReportRange(from, to) ? plannerDayCount(from, to) : 0;
   const valid = count > 0 && count <= maxDays;
+  const [assignee, setAssignee] = useState('');
   const reportKey = ['reports', workspaceId, 'planner'] as const;
-  const key = [...reportKey, session?.user.id, canViewAll, from, to] as const;
+  const peopleQuery = useQuery({
+    queryKey: [...reportKey, 'people', session?.user.id],
+    queryFn: () => getPlannerPeople(workspaceId),
+    enabled: active && !!session,
+  });
+  const teamsQuery = useTeamsQuery();
+  const teams = (teamsQuery.data ?? []).filter((team) => team.workspaceId === workspaceId);
+  const [teamId, setTeamId] = useState<number>();
+  const selectedTeamId = teamId ?? teams[0]?.id;
+  const key = [
+    ...reportKey,
+    session?.user.id,
+    canViewAll,
+    selectedTeamId,
+    assignee,
+    from,
+    to,
+  ] as const;
+  const plannerScope = assignee ? { assigneeIds: assignee } : { teamId: selectedTeamId };
   const query = useQuery({
     queryKey: key,
-    queryFn: () => getPlanner(workspaceId, from, to),
-    enabled: active && valid && !!session,
+    queryFn: () => getPlanner(workspaceId, from, to, plannerScope),
+    enabled: active && valid && !!session && teamsQuery.isSuccess,
     retry: false,
   });
   const plannerEvents = usePlannerEvents(
@@ -94,7 +115,8 @@ export default function PlannerView({
     canViewAll,
     from,
     to,
-    active && valid,
+    active && valid && teamsQuery.isSuccess,
+    assignee ? { userIds: assignee } : { teamId: selectedTeamId },
   );
   const [eventDraft, setEventDraft] = useState<{
     day: string;
@@ -115,7 +137,6 @@ export default function PlannerView({
   }, [active, scopes, subscribe, workspaceId]);
   const [search, setSearch] = useState('');
   const [project, setProject] = useState('');
-  const [assignee, setAssignee] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(288);
   const [schedule, setSchedule] = useState<'' | 'scheduled' | 'unscheduled'>('');
@@ -129,7 +150,7 @@ export default function PlannerView({
   const term = useDebouncedValue(search.trim().slice(0, 200), 250);
   const filters = {
     projectIds: project || undefined,
-    assigneeIds: canViewAll ? assignee || undefined : undefined,
+    ...plannerScope,
   };
   const discoveryFilters = {
     ...filters,
@@ -140,7 +161,7 @@ export default function PlannerView({
   const discovery = useQuery({
     queryKey: [...reportKey, 'discovery', session?.user.id, canViewAll, discoveryFilters],
     queryFn: () => getPlannerDiscovery(workspaceId, discoveryFilters),
-    enabled: active && sidebar && !!session,
+    enabled: active && sidebar && !!session && teamsQuery.isSuccess,
   });
   const [draft, setDraft] = useState<{ day: string; assigneeUserId?: string | null } | null>(null);
   const exportPending = useRef(false);
@@ -194,6 +215,7 @@ export default function PlannerView({
     (choice) => choice.canCreate && (!project || selectedProjects.includes(String(choice.id))),
   );
   const assignees = query.data?.assignees ?? [];
+  const busy = query.data?.busy ?? [];
   const avatars = new Map(assignees.map(({ id, image }) => [id, image]));
   function projectsForCreation(id?: string | null) {
     if (!id) return createProjects;
@@ -208,15 +230,11 @@ export default function PlannerView({
       )
       .map(({ id, name }) => [id, name]),
   );
-  if (!project) {
-    for (const person of plannerEvents.data?.people ?? []) people.set(person.userId, person.name);
-  }
-  if (canViewAll) people.set('', t('unassigned'));
-  if (session && !project) people.set(session.user.id, session.user.name);
+  if (!assignee) people.set('', t('unassigned'));
   const items = all.filter(
     (item) =>
       (!project || selectedProjects.includes(String(item.projectId))) &&
-      (!canViewAll || !assignee || selectedAssignees.includes(item.assigneeId ?? '__unassigned')),
+      (!assignee || selectedAssignees.includes(item.assigneeId ?? '__unassigned')),
   );
   function canEdit(item: PlannerIssue) {
     return !!choices.find(({ id }) => id === item.projectId)?.canEdit;
@@ -297,7 +315,14 @@ export default function PlannerView({
     if (!buckets.has(item.projectId)) buckets.set(item.projectId, []);
     buckets.get(item.projectId)!.push(item);
   }
-  const lanes = new Map<string, (PlannerIssue | (PlannerEvent & { dueDate: string }))[]>();
+  const lanes = new Map<
+    string,
+    (
+      | PlannerIssue
+      | (PlannerEvent & { dueDate: string })
+      | { busy: true; id: number; startDate: string; dueDate: string }
+    )[]
+  >();
   for (const event of plannerEvents.data?.events ?? []) {
     if (event.userId === null) {
       people.set(holidaysLane, t('events.holidays'));
@@ -307,8 +332,7 @@ export default function PlannerView({
     }
   }
   for (const id of people.keys()) {
-    if (!canViewAll || !assignee || selectedAssignees.includes(id || '__unassigned'))
-      lanes.set(id, []);
+    if (!lanes.has(id) && (!assignee || selectedAssignees.includes(id))) lanes.set(id, []);
   }
   for (const item of items) {
     if (unscheduled(item)) continue;
@@ -326,6 +350,10 @@ export default function PlannerView({
     group.push({ ...event, dueDate: event.endDate });
     lanes.set(id, group);
   }
+  if (!project)
+    busy.forEach((block, index) =>
+      lanes.get(block.assigneeId)?.push({ ...block, id: -index - 1, busy: true }),
+    );
   const selectClass = 'h-9 max-w-52 rounded-md border bg-background px-2 text-sm';
   return (
     <section className="space-y-3" aria-busy={pending}>
@@ -339,27 +367,47 @@ export default function PlannerView({
         >
           <PanelLeft className="size-4" />
         </Button>
+        <select
+          aria-label={t('team')}
+          className={selectClass}
+          value={assignee ? '' : (selectedTeamId ?? '')}
+          onChange={(event) => {
+            setTeamId(Number(event.target.value));
+            setProject('');
+            setAssignee('');
+            paging.reset();
+          }}
+        >
+          {assignee && (
+            <option value="" disabled>
+              {t('acrossTeams')}
+            </option>
+          )}
+          {teams.map((team) => (
+            <option key={team.id} value={team.id}>
+              {team.name}
+            </option>
+          ))}
+        </select>
         <TimesheetPicker
           label={t('project')}
           value={project}
           options={projects.map(({ id, name }) => ({ id: String(id), label: name }))}
           onChange={(value) => {
             setProject(value);
-            setAssignee('');
             paging.reset();
           }}
         />
-        {canViewAll && (
-          <TimesheetPicker
-            label={t('assignee')}
-            value={assignee}
-            options={[...people].map(([id, label]) => ({ id: id || '__unassigned', label }))}
-            onChange={(value) => {
-              setAssignee(value);
-              paging.reset();
-            }}
-          />
-        )}
+        <TimesheetPicker
+          label={t('acrossTeams')}
+          value={assignee}
+          options={(peopleQuery.data ?? []).map(({ id, name }) => ({ id, label: name }))}
+          onChange={(value) => {
+            setAssignee(value);
+            setProject('');
+            paging.reset();
+          }}
+        />
         <select
           aria-label={t('period')}
           className={selectClass}
@@ -624,7 +672,8 @@ export default function PlannerView({
                       {id !== holidaysLane && (
                         <span className="text-xs font-normal text-muted-foreground">
                           {t('issues', {
-                            count: group.filter((item) => !('endDate' in item)).length,
+                            count: group.filter((item) => !('endDate' in item) && !('busy' in item))
+                              .length,
                           })}
                         </span>
                       )}
@@ -650,18 +699,26 @@ export default function PlannerView({
                     ))}
                     {rows.map(({ item, start, end, lane }) => (
                       <div
-                        key={'endDate' in item ? `event-${item.id}` : `issue-${item.id}`}
+                        key={
+                          'endDate' in item
+                            ? `event-${item.id}-${item.startDate}`
+                            : `issue-${item.id}`
+                        }
                         className="z-[1] m-0.5 min-w-0 self-start"
                         style={{
                           gridColumn: `${plannerDayCount(from, start) + 1} / span ${plannerDayCount(start, end)}`,
                           gridRow: lane + 1,
                         }}
                       >
-                        {'endDate' in item ? (
+                        {'busy' in item ? (
+                          <div className="rounded border border-dashed bg-muted p-1 text-xs">
+                            {t('busy')}
+                          </div>
+                        ) : 'endDate' in item ? (
                           <PlannerEventCard
                             event={item}
                             onEdit={
-                              session && (canViewAll || item.userId === session.user.id)
+                              session && item.canEdit
                                 ? () =>
                                     setEventDraft({
                                       day: item.startDate,
@@ -749,6 +806,8 @@ export default function PlannerView({
       {eventDraft && session && (
         <PlannerEventDialog
           workspaceId={workspaceId}
+          teams={teams}
+          teamId={assignee ? undefined : selectedTeamId}
           {...eventDraft}
           people={canViewAll ? plannerEvents.data?.people : undefined}
           onClose={() => setEventDraft(undefined)}

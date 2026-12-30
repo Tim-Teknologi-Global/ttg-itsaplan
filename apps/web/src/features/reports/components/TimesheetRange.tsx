@@ -19,7 +19,7 @@ const presets = [
   'lastMonth',
   'yearToDate',
 ] as const;
-type Range = { from: string; to: string };
+type Range = { from: string; to: string; preset?: string };
 export default function TimesheetRange({
   range,
   onChange,
@@ -54,7 +54,7 @@ export default function TimesheetRange({
                 size="sm"
                 variant="ghost"
                 className="justify-start"
-                onClick={() => setDraft(reportPreset(preset, new Date()))}
+                onClick={() => setDraft({ ...reportPreset(preset, new Date()), preset })}
               >
                 {t(preset)}
               </Button>
@@ -80,14 +80,14 @@ export default function TimesheetRange({
             aria-label={t('from')}
             className="w-auto"
             value={draft.from}
-            onChange={(e) => setDraft({ ...draft, from: e.target.value })}
+            onChange={(e) => setDraft({ to: draft.to, from: e.target.value })}
           />
           <Input
             type="date"
             aria-label={t('to')}
             className="w-auto"
             value={draft.to}
-            onChange={(e) => setDraft({ ...draft, to: e.target.value })}
+            onChange={(e) => setDraft({ from: draft.from, to: e.target.value })}
           />
           <Button variant="outline" onClick={() => setOpen(false)}>
             {t('cancel')}

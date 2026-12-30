@@ -72,6 +72,8 @@ export default function PlannerCard({
       <Link
         href={issuePath(workspaceSlug, item.projectRef, item.sequenceNumber)}
         onFocus={onSelect}
+        target="_blank"
+        rel="noopener noreferrer"
         className="min-w-0 flex-1 hover:underline"
       >
         <span className="flex items-center gap-1">
@@ -84,7 +86,7 @@ export default function PlannerCard({
             {/^\p{Extended_Pictographic}/u.test(icon) ? icon : <TypeIcon className="size-3.5" />}
           </span>
           {item.priority && (
-            <span className="hidden shrink-0 @[6rem]:inline-flex" title={item.priority}>
+            <span className="shrink-0" title={item.priority}>
               <PriorityIcon priority={item.priority} className="size-3.5" />
             </span>
           )}
