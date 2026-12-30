@@ -1,5 +1,5 @@
-import ReportsRedirect from '@/features/reports/ReportsRedirect';
+import ReportsPage from '@/features/reports/ReportsPage';
 
 export default function Page() {
-  return <ReportsRedirect />;
+  return <ReportsPage />;
 }

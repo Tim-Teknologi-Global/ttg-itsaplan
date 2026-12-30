@@ -13,9 +13,11 @@ export default function ReportsPage() {
   const searchParams = useSearchParams();
   const planner = searchParams.get('tab') === 'planner';
   const t = useTranslations('reports');
+  const sections = useTranslations('sections.settings');
+  const title = sections('reports.label');
   const canView = !!workspace && !workspace.locked;
   const canViewAll = workspace?.role === 'owner' || workspace?.role === 'admin';
-  useDocumentTitle(t('title'));
+  useDocumentTitle(title);
   if (!workspace || !canView)
     return (
       <p className="p-6" role={workspace ? 'alert' : undefined}>
@@ -24,7 +26,7 @@ export default function ReportsPage() {
     );
   return (
     <main className="space-y-5 overflow-auto p-6">
-      <nav className="flex gap-2 border-b" aria-label={t('title')}>
+      <nav className="flex gap-2 border-b" aria-label={title}>
         {[false, true].map((showPlanner) => {
           const params = new URLSearchParams(searchParams);
           if (showPlanner) params.set('tab', 'planner');
