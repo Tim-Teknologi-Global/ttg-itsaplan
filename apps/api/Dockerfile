@@ -53,7 +53,7 @@ FROM alpine:3.23 AS release
 WORKDIR /app
 ENV NODE_ENV=production
 ENV BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
-RUN apk add --no-cache libgcc libstdc++ postgresql18-client
+RUN apk add --no-cache libgcc libstdc++ postgresql18-client font-dejavu
 COPY --from=base /usr/local/bin/bun /usr/local/bin/
 COPY --from=install /app ./
 COPY . .

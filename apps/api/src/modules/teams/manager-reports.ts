@@ -2,6 +2,7 @@ import { db, issue, issueWorklog, project, projectReportMultiplier, team, user }
 import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { validateRange } from '#modules/reports/service';
 import { HttpError } from '#shared/lib';
+import { reportCapacity } from './manager-report-capacity';
 
 const maxRows = 10_000;
 const sqlState = (error: unknown) =>
@@ -161,16 +162,61 @@ export async function weeklyReport(
 ) {
   const [selected] = await db.select({ name: team.name }).from(team).where(eq(team.id, teamId));
   if (!selected) throw new HttpError(404, 'Team not found');
+  const includedProjects = new Set((await reportProjects(teamId)).projects.map(({ id }) => id));
   if (projectIds?.length) {
-    const { projects } = await reportProjects(teamId);
-    if (projectIds.some((id) => !projects.some((p) => p.id === id)))
+    if (projectIds.some((id) => !includedProjects.has(id)))
       throw new HttpError(404, 'Project not found');
   }
   const rows = await reportRows(teamId, from, to, projectIds);
+  const capacity = await reportCapacity(teamId, from, to);
+  const { utilization, settings, baseline } = capacity;
   const projects = new Map<number, { id: number; name: string; minutes: number }>();
   const people = new Map<string, { id: string; name: string; minutes: number }>();
+  const personProjects = new Map<
+    string,
+    {
+      userId: string;
+      projectId: number;
+      projectName: string;
+      plannedMinutes: number;
+      actualMinutes: number;
+    }
+  >();
+  const collect = (
+    row: { userId: string; projectId: number; projectName: string },
+    plannedMinutes: number,
+    actualMinutes: number,
+  ) => {
+    const key = JSON.stringify([row.userId, row.projectId]);
+    const total = personProjects.get(key);
+    if (total) {
+      total.plannedMinutes += plannedMinutes;
+      total.actualMinutes += actualMinutes;
+    } else
+      personProjects.set(key, {
+        userId: row.userId,
+        projectId: row.projectId,
+        projectName: row.projectName,
+        plannedMinutes,
+        actualMinutes,
+      });
+  };
+  const excluded = new Set(settings.excludedIds);
   let totalMinutes = 0;
   for (const row of rows) {
+    if (excluded.has(row.userId)) continue;
+    const person = utilization.get(row.userId);
+    if (person) person.loggedMinutes += row.minutes;
+    else
+      utilization.set(row.userId, {
+        id: row.userId,
+        name: row.userName,
+        loggedMinutes: row.minutes,
+        capacityMinutes: 0,
+        standupMinutes: 0,
+        meetingMinutes: 0,
+      });
+    if (baseline) collect(row, 0, row.minutes);
     projects.set(row.projectId, {
       id: row.projectId,
       name: row.projectName,
@@ -183,10 +229,48 @@ export async function weeklyReport(
     });
     totalMinutes += row.minutes;
   }
+  for (const row of baseline?.allocations ?? []) {
+    if (includedProjects.has(row.projectId) && (!projectIds || projectIds.includes(row.projectId)))
+      collect(row, row.minutes, 0);
+  }
+  const comparisonProjects = new Map<
+    number,
+    { name: string; plannedMinutes: number; actualMinutes: number }
+  >();
+  const byPersonProject = [...personProjects.values()].map((row) => {
+    const { userId, projectId, projectName, plannedMinutes, actualMinutes } = row;
+    const total = comparisonProjects.get(projectId);
+    if (total) {
+      total.plannedMinutes += plannedMinutes;
+      total.actualMinutes += actualMinutes;
+    } else comparisonProjects.set(projectId, { name: projectName, plannedMinutes, actualMinutes });
+    return {
+      name: `${utilization.get(userId)?.name ?? userId} · ${projectName}`,
+      plannedMinutes,
+      actualMinutes,
+    };
+  });
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const utilizationRows = [...utilization.values()].sort(byName);
   return {
     from,
     to,
     teamName: selected.name,
+    projectFiltered: !!projectIds?.length,
+    targetPercent: settings.targetPercent,
+    utilization: utilizationRows,
+    availability: capacity.availability,
+    unestimatedIssues: capacity.unestimatedIssues,
+    comparison: baseline && {
+      savedAt: baseline.savedAt,
+      byPerson: utilizationRows.map((row) => ({
+        name: row.name,
+        plannedMinutes: row.capacityMinutes,
+        actualMinutes: row.loggedMinutes + row.standupMinutes + row.meetingMinutes,
+      })),
+      byProject: [...comparisonProjects.values()].sort(byName),
+      byPersonProject: byPersonProject.sort(byName),
+    },
     preparedBy,
     notes,
     totalMinutes,

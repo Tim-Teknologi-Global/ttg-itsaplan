@@ -15,7 +15,18 @@ import {
   weeklyReport,
 } from './manager-reports';
 import { developmentXlsx, weeklyDocx } from './manager-report-export';
-import { developmentReportBody, multiplierBody, weeklyReportBody } from './manager-report-model';
+import {
+  developmentReportBody,
+  multiplierBody,
+  weeklyReportBody,
+  weeklySettingsBody,
+  weeklyForecastBody,
+} from './manager-report-model';
+import {
+  readWeeklySettings,
+  saveWeeklyForecast,
+  storeWeeklySettings,
+} from './manager-report-capacity';
 import {
   ProjectResponse,
   copyProjectBody,
@@ -143,6 +154,41 @@ export const teamRoutes = new Elysia({ name: 'teams', detail: { tags: ['Teams'] 
       params: teamParams,
       body: multiplierBody,
       detail: { summary: 'Save development report multipliers' },
+    },
+  )
+  .get(
+    '/teams/:teamId/reports/manager/weekly/settings',
+    ({ membership }) => readWeeklySettings(membership.teamId),
+    {
+      teamManager: true,
+      managerReportAccess: true,
+      params: teamParams,
+      response: accessErrors,
+      detail: { summary: 'Read weekly PM report settings' },
+    },
+  )
+  .put(
+    '/teams/:teamId/reports/manager/weekly/settings',
+    ({ membership, body }) => storeWeeklySettings(membership.teamId, body),
+    {
+      teamManager: true,
+      managerReportAccess: true,
+      params: teamParams,
+      body: weeklySettingsBody,
+      response: { ...accessErrors, ...errors(400) },
+      detail: { summary: 'Save weekly PM report settings' },
+    },
+  )
+  .post(
+    '/teams/:teamId/reports/manager/weekly/forecast',
+    ({ membership, body }) => saveWeeklyForecast(membership.teamId, body.from),
+    {
+      teamManager: true,
+      managerReportAccess: true,
+      params: teamParams,
+      body: weeklyForecastBody,
+      response: { ...accessErrors, ...errors(400, 409) },
+      detail: { summary: 'Save a weekly PM forecast baseline' },
     },
   )
   .post(

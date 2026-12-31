@@ -14,7 +14,11 @@ function validateEventRange(from: string, to: string) {
   if (from.startsWith('0000-')) throw new HttpError(400, 'Invalid date range');
 }
 
-function occurrences(event: typeof plannerEvent.$inferSelect, from: string, to: string) {
+export function plannerEventOccurrences(
+  event: Pick<typeof plannerEvent.$inferSelect, 'startDate' | 'endDate' | 'recurrence'>,
+  from: string,
+  to: string,
+) {
   const { startDate, endDate } = event;
   if (event.recurrence === 'none') return [{ startDate, endDate }];
   const duration = Date.parse(endDate) - Date.parse(startDate);
@@ -69,7 +73,7 @@ export async function listPlannerEvents(
     )
     .orderBy(asc(plannerEvent.startDate), asc(plannerEvent.id));
   const events = rows.flatMap(({ event, userName }) =>
-    occurrences(event, from, to).map((occurrence) => {
+    plannerEventOccurrences(event, from, to).map((occurrence) => {
       const { createdBy, ...fields } = event;
       const own = event.userId === currentUserId;
       const redacted = event.userId !== null && !own && !canViewAll;

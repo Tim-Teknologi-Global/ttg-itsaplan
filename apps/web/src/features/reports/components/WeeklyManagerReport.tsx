@@ -2,24 +2,26 @@
 
 import { useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import {
   useManagerProjects,
   useManagerReportDownload,
+  useSaveWeeklyBaseline,
   useWeeklyReport,
 } from '../services/manager-reports.service';
-import { reportPreset } from '../utils/worklogReport';
 import { shiftPlannerDay } from '../utils/planner';
 import { validReportRange } from '../utils/reportDates';
-import TimesheetRange from './TimesheetRange';
+import { reportPreset } from '../utils/worklogReport';
 import TimesheetPicker from './TimesheetPicker';
+import TimesheetRange from './TimesheetRange';
+import WeeklyReportDashboard from './WeeklyReportDashboard';
+import WeeklyReportSettings from './WeeklyReportSettings';
 
 export default function WeeklyManagerReport({ teamId }: { teamId: number }) {
   const t = useTranslations('reports.manager');
   const format = useFormatter();
-  const hours = (minutes: number) =>
-    format.number(minutes / 60, { maximumFractionDigits: 2, minimumFractionDigits: 2 });
   const [range, setRange] = useState(() => {
     const { from } = reportPreset('lastWeek', new Date());
     return { from, to: shiftPlannerDay(from, 4) };
@@ -27,15 +29,18 @@ export default function WeeklyManagerReport({ teamId }: { teamId: number }) {
   const [selection, setSelection] = useState('');
   const [notes, setNotes] = useState('');
   const projects = useManagerProjects(teamId);
-  const input = {
-    from: range.from,
-    to: range.to,
-    projectIds: selection ? selection.split(',').map(Number) : undefined,
-  };
+  const input = { ...range, projectIds: selection ? selection.split(',').map(Number) : undefined };
   const valid = validReportRange(range.from, range.to);
   const preview = useWeeklyReport(teamId, input, valid);
+  const baseline = useSaveWeeklyBaseline(teamId);
   const download = useManagerReportDownload(teamId, 'weekly');
   const report = preview.data;
+  const comparable =
+    valid &&
+    new Date(range.from).getUTCDay() === 1 &&
+    (range.to === shiftPlannerDay(range.from, 4) || range.to === shiftPlannerDay(range.from, 6));
+  const weekEnded =
+    comparable && shiftPlannerDay(range.from, 6) < new Date().toISOString().slice(0, 10);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -57,13 +62,46 @@ export default function WeeklyManagerReport({ teamId }: { teamId: number }) {
           {t('refresh')}
         </Button>
         <Button
-          disabled={!report || download.isPending || preview.isFetching}
+          disabled={!report || download.isPending || preview.isFetching || preview.isError}
           onClick={() => download.mutate({ ...input, notes })}
         >
           {t('docx')}
         </Button>
       </div>
       {projects.isError && <p role="alert">{t('projectError')}</p>}
+      <WeeklyReportSettings teamId={teamId} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          disabled={
+            !comparable ||
+            weekEnded ||
+            !report ||
+            !!report.comparison ||
+            baseline.isPending ||
+            preview.isFetching ||
+            preview.isError
+          }
+          onClick={() =>
+            baseline.mutate(range.from, {
+              onSuccess: ({ savedAt }) =>
+                toast.success(
+                  t('baselineSaved', {
+                    savedAt: format.dateTime(new Date(savedAt), {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    }),
+                  }),
+                ),
+            })
+          }
+        >
+          {t('saveBaseline')}
+        </Button>
+        <span className="text-sm text-muted-foreground">
+          {weekEnded ? t('baselinePast') : t('baselineTeamWide')}
+        </span>
+      </div>
       <label className="grid gap-1 text-sm">
         {t('notes')}
         <Textarea
@@ -74,62 +112,38 @@ export default function WeeklyManagerReport({ teamId }: { teamId: number }) {
         />
         <span className="text-muted-foreground">{t('notesHint')}</span>
       </label>
-      {preview.isError ? (
-        <p role="alert">{preview.error.message}</p>
-      ) : preview.isPending ? (
-        <p role="status">{t('loading')}</p>
-      ) : (
-        report && (
-          <article className="space-y-4 rounded-md border p-4">
-            <header>
-              <h2 className="font-semibold">{t('weekly')}</h2>
-              <p>
-                {report.teamName} · {report.from} – {report.to}
-              </p>
-              <p>{t('preparedBy', { name: report.preparedBy })}</p>
-            </header>
-            <p>{t('actualTotal', { hours: hours(report.totalMinutes) })}</p>
-            {notes.trim() && (
-              <p dir="auto" className="wrap-anywhere whitespace-pre-wrap">
-                {notes}
-              </p>
-            )}
-            <div className="grid gap-4 md:grid-cols-2">
-              {(['byProject', 'byPerson'] as const).map((group) => (
-                <section key={group}>
-                  <h3 className="font-medium">{t(group)}</h3>
-                  {report[group].length ? (
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr>
-                          <th scope="col" className="text-start">
-                            {t(group === 'byProject' ? 'project' : 'author')}
-                          </th>
-                          <th scope="col" className="text-end">
-                            {t('hours')}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {report[group].map((row) => (
-                          <tr key={row.id} className="border-t">
-                            <td dir="auto" className="py-1">
-                              {row.name}
-                            </td>
-                            <td className="text-end tabular-nums">{hours(row.minutes)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{t('empty')}</p>
-                  )}
-                </section>
-              ))}
-            </div>
-          </article>
-        )
-      )}
+      {valid &&
+        (preview.isError ? (
+          <p role="alert">{preview.error.message}</p>
+        ) : preview.isPending ? (
+          <p role="status">{t('loading')}</p>
+        ) : (
+          report && (
+            <article className="space-y-4 rounded-md border p-4">
+              <header>
+                <h2 className="font-semibold">{t('weekly')}</h2>
+                <p>
+                  <bdi>{report.teamName}</bdi> ·{' '}
+                  <bdi dir="ltr">
+                    {report.from} – {report.to}
+                  </bdi>
+                </p>
+                <p>{t('preparedBy', { name: report.preparedBy })}</p>
+                <p>
+                  {t('actualTotal', {
+                    hours: format.number(report.totalMinutes / 60, { maximumFractionDigits: 2 }),
+                  })}
+                </p>
+              </header>
+              {notes.trim() && (
+                <p dir="auto" className="wrap-anywhere whitespace-pre-wrap">
+                  {notes}
+                </p>
+              )}
+              <WeeklyReportDashboard report={report} hasProjectFilter={!!selection} />
+            </article>
+          )
+        ))}
     </div>
   );
 }

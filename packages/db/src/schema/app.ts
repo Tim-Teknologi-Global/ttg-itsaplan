@@ -2828,6 +2828,26 @@ export const projectReportMultiplier = pgTable(
   ],
 );
 
+export const teamWeeklyReportSetting = pgTable('team_weekly_report_setting', {
+  teamId: integer('team_id')
+    .primaryKey()
+    .references(() => team.id, { onDelete: 'cascade' }),
+  settings: jsonb('settings').notNull(),
+});
+
+export const teamWeeklyReportForecast = pgTable(
+  'team_weekly_report_forecast',
+  {
+    teamId: integer('team_id')
+      .notNull()
+      .references(() => team.id, { onDelete: 'cascade' }),
+    weekStart: date('week_start').notNull(),
+    savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
+    forecast: jsonb('forecast').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.teamId, t.weekStart] })],
+);
+
 export const issueWorklog = pgTable(
   'issue_worklog',
   {

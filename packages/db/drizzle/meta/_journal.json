@@ -1877,6 +1877,13 @@
       "when": 1798623202672,
       "tag": "0267_warm_elektra",
       "breakpoints": true
+    },
+    {
+      "idx": 268,
+      "version": "7",
+      "when": 1798709519480,
+      "tag": "0268_silly_eddie_brock",
+      "breakpoints": true
     }
   ]
 }

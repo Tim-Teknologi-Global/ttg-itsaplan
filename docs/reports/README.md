@@ -1,5 +1,7 @@
 # Reports: workspace Planner proposal
 
+See [Weekly PM report](weekly-pm-report.md) for utilization, capacity and forecast rules.
+
 ## Navigation
 
 Keep **Reports** directly below **Inbox** in Workspace Home and each project. Both entry points use the selected workspace. Opening Reports from a project leaves the project filter set to **All projects**.
